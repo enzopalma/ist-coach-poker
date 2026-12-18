@@ -654,7 +654,7 @@ export default function Pt4AnalyticsDashboard({
                             isPositive ? "text-emerald-400" : "text-rose-400"
                           }`}
                         >
-                          {spot.bb100 > 0 ? `+${spot.bb100.toFixed(1)}` : spot.bb100.toFixed(1)}
+                          {spot.bb100 > 0 ? `+${spot.bb100.toFixed(2)}` : spot.bb100.toFixed(2)}
                         </span>
                         {comparison.isFiltered && deltaBb !== 0 && (
                           <span
@@ -668,7 +668,7 @@ export default function Pt4AnalyticsDashboard({
                       </div>
                     </td>
                     <td className="py-3.5 px-3 font-mono font-semibold text-slate-200">
-                      {spot.evBb100 > 0 ? `+${spot.evBb100.toFixed(1)}` : spot.evBb100.toFixed(1)}
+                      {spot.evBb100 > 0 ? `+${spot.evBb100.toFixed(2)}` : spot.evBb100.toFixed(2)}
                     </td>
                     <td className="py-3.5 px-3 font-mono text-slate-200 whitespace-nowrap">
                       {spot.id === "ROLL_PF_FOLD" ? (

@@ -324,7 +324,6 @@ const BASE_ROLL_CLAUSE = `
   s.flg_p_first_raise
   AND s.cnt_p_face_limpers > 0
   AND NOT COALESCE(s.flg_p_3bet_def_opp, false)
-  AND NOT COALESCE(s.flg_p_4bet_opp, false)
 `;
 
 const CUSTOM_SPOTS: SpotDefinition[] = [
@@ -350,10 +349,19 @@ const CUSTOM_SPOTS: SpotDefinition[] = [
     id: "ROLL_OOP",
     name: "Roll OOP",
     category: "Pozos Rolleados",
-    whereClause: `${BASE_ROLL_CLAUSE} AND s.flg_f_saw AND NOT s.flg_f_has_position`,
+    whereClause: `${BASE_ROLL_CLAUSE} AND s.flg_f_saw AND s.flg_f_first`,
     filterDescription:
-      "Iso-Raise vs Limpers sin 3-bet · Vio Flop Fuera de Posición (OOP)",
+      "Iso-Raise vs Limpers sin 3-bet · Vio Flop primero en hablar vs todos (OOP)",
     linkedPreflopScenarioId: "SB_VS_BTN",
+  },
+  {
+    id: "ROLL_MIDDLE",
+    name: "Roll Multiway (en medio)",
+    category: "Pozos Rolleados",
+    whereClause: `${BASE_ROLL_CLAUSE} AND s.flg_f_saw AND NOT s.flg_f_has_position AND NOT s.flg_f_first`,
+    filterDescription:
+      "Iso-Raise vs Limpers sin 3-bet · 3+ jugadores, IP vs unos y OOP vs otros",
+    linkedPreflopScenarioId: "BTN_RFI",
   },
   {
     id: "ROLL_PF_FOLD",
@@ -399,6 +407,7 @@ function buildSpotsSql(dateFilterClause: string): string {
         s.flg_p_4bet_opp,
         s.flg_f_saw,
         s.flg_f_has_position,
+        s.flg_f_first,
         s.flg_f_cbet,
         s.flg_f_cbet_opp,
         s.flg_t_cbet,
@@ -442,8 +451,8 @@ function formatSpotRows(rows: Record<string, unknown>[]): SpotStat[] {
       category: def.category,
       hands,
       netWonUsd: Number(netWon.toFixed(2)),
-      bb100: hands > 0 ? Number(((totalBbWon / hands) * 100).toFixed(1)) : 0,
-      evBb100: hands > 0 ? Number(((totalEvBbWon / hands) * 100).toFixed(1)) : 0,
+      bb100: hands > 0 ? Number(((totalBbWon / hands) * 100).toFixed(2)) : 0,
+      evBb100: hands > 0 ? Number(((totalEvBbWon / hands) * 100).toFixed(2)) : 0,
       cbetFlop: pct(cbetFCnt, cbetFOpp),
       cbetTurn: pct(cbetTCnt, cbetTOpp),
       wtsd: pct(wtsdCnt, sawFlop),
