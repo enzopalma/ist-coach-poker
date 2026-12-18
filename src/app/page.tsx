@@ -506,6 +506,13 @@ export default function HomePage() {
 
           {activeTab === "STUDY_ROOM" && <StudyRoomTrainer />}
         </main>
+
+        {/* Marca de agua */}
+        <footer className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 border-t border-slate-900/80 text-center">
+          <p className="text-[11px] text-slate-500/70 tracking-wide select-none">
+            creado por Enzo Palma
+          </p>
+        </footer>
       </div>
 
       {/* PT4 Database Connection Modal */}
