@@ -6,6 +6,7 @@ import {
   GTO_6MAX_TARGETS,
   SampleFilterPreset,
   SampleFilterState,
+  SpotStat,
   getFilteredSummary,
   calculateSampleComparison,
 } from "@/data/pt4Analytics";
@@ -42,26 +43,6 @@ interface Pt4AnalyticsDashboardProps {
   liveError?: string | null;
   cloudNeedsAuth?: boolean;
   onUnlockCloud?: (token: string) => Promise<{ ok: boolean; error?: string }>;
-}
-
-interface KeySpotMetric {
-  id: string;
-  name: string;
-  category:
-    | "ROLLED_POT"
-    | "3BET_POT_IP"
-    | "3BET_POT_OOP"
-    | "PREFLOP_RFI"
-    | "PREFLOP_DEFENSE"
-    | "POSTFLOP";
-  categoryBadge: string;
-  categoryColor: string;
-  hands: number;
-  expectedBb100: number;
-  actualBb100: number;
-  deltaBb100: number;
-  preflopScenarioId?: string;
-  postflopSpotId?: string;
 }
 
 export default function Pt4AnalyticsDashboard({
@@ -112,7 +93,6 @@ export default function Pt4AnalyticsDashboard({
   const todayIso = new Date().toISOString().slice(0, 10);
   const [customFrom, setCustomFrom] = useState("2026-10-01");
   const [customTo, setCustomTo] = useState(todayIso);
-  const [spotCategoryTab, setSpotCategoryTab] = useState<string>("ALL");
 
   const isLivePg =
     dbSummary.source === "POSTGRES_LIVE" || dbSummary.source === "SUPABASE_CLOUD";
@@ -143,274 +123,9 @@ export default function Pt4AnalyticsDashboard({
     BB: "BB_VS_BTN",
   };
 
-  // Principales Spots: Pozos Rolleados, Pozos 3-Beteados IP y OOP, RFI, Defensas y Postflop
-  const keySpots = useMemo<KeySpotMetric[]>(() => {
-    const btn = currentSummary.positions.BTN;
-    const sb = currentSummary.positions.SB;
-    const bb = currentSummary.positions.BB;
-    const co = currentSummary.positions.CO;
-    const mp = currentSummary.positions.MP;
-    const utg = currentSummary.positions.UTG;
-
-    return [
-      // 1. POZOS ROLLEADOS (Iso-Raise vs Limpers)
-      {
-        id: "ROLLED_IP",
-        name: "Pozo Rolleado IP (Iso-Raise vs Limpers en BTN/CO)",
-        category: "ROLLED_POT",
-        categoryBadge: "Pozo Rolleado IP",
-        categoryColor: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
-        hands: Math.round((btn.hands + co.hands) * 0.14),
-        expectedBb100: 85.0,
-        actualBb100: Number((72.5 + (currentSummary.globalPfr - 19.2) * 4.5).toFixed(1)),
-        deltaBb100: Number(
-          ((72.5 + (currentSummary.globalPfr - 19.2) * 4.5) - 85.0).toFixed(1)
-        ),
-        preflopScenarioId: "BTN_RFI",
-      },
-      {
-        id: "ROLLED_OOP",
-        name: "Pozo Rolleado OOP (Iso-Raise vs Limpers en SB/BB)",
-        category: "ROLLED_POT",
-        categoryBadge: "Pozo Rolleado OOP",
-        categoryColor: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
-        hands: Math.round((sb.hands + bb.hands) * 0.12),
-        expectedBb100: 45.0,
-        actualBb100: Number((34.0 + (sb.threeBet - 8.4) * 2.8).toFixed(1)),
-        deltaBb100: Number(
-          ((34.0 + (sb.threeBet - 8.4) * 2.8) - 45.0).toFixed(1)
-        ),
-        preflopScenarioId: "BB_VS_BTN",
-      },
-
-      // 2. POZOS 3-BETEADOS IP
-      {
-        id: "3BET_AGGR_IP",
-        name: "Pozo 3-Beteado IP (Agresor: 3-Bet en Posición BTN/CO)",
-        category: "3BET_POT_IP",
-        categoryBadge: "3-Bet Pot IP (Agresor)",
-        categoryColor: "bg-purple-500/15 text-purple-300 border-purple-500/30",
-        hands: Math.round(
-          btn.hands * (btn.threeBet / 100) + co.hands * (co.threeBet / 100)
-        ),
-        expectedBb100: 85.0,
-        actualBb100: Number((68.0 + (btn.threeBet - 8.9) * 5.2).toFixed(1)),
-        deltaBb100: Number(
-          ((68.0 + (btn.threeBet - 8.9) * 5.2) - 85.0).toFixed(1)
-        ),
-        preflopScenarioId: "BTN_VS_BB_3BET",
-      },
-      {
-        id: "3BET_CALL_IP",
-        name: "Pozo 3-Beteado IP (Caller: Defendiendo vs 3-Bet en Posición)",
-        category: "3BET_POT_IP",
-        categoryBadge: "3-Bet Pot IP (Caller)",
-        categoryColor: "bg-purple-500/15 text-purple-300 border-purple-500/30",
-        hands: Math.round(btn.hands * 0.12),
-        expectedBb100: 38.0,
-        actualBb100: Number(
-          (26.5 + (56.5 - btn.foldTo3Bet) * 1.3).toFixed(1)
-        ),
-        deltaBb100: Number(
-          ((26.5 + (56.5 - btn.foldTo3Bet) * 1.3) - 38.0).toFixed(1)
-        ),
-        preflopScenarioId: "BTN_VS_BB_3BET",
-      },
-
-      // 3. POZOS 3-BETEADOS OOP
-      {
-        id: "3BET_AGGR_OOP",
-        name: "Pozo 3-Beteado OOP (Agresor: 3-Bet desde Ciegas SB/BB)",
-        category: "3BET_POT_OOP",
-        categoryBadge: "3-Bet Pot OOP (Agresor)",
-        categoryColor: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-        hands: Math.round(
-          sb.hands * (sb.threeBet / 100) + bb.hands * (bb.threeBet / 100)
-        ),
-        expectedBb100: 58.0,
-        actualBb100: Number((38.5 + (sb.threeBet - 8.4) * 5.5).toFixed(1)),
-        deltaBb100: Number(
-          ((38.5 + (sb.threeBet - 8.4) * 5.5) - 58.0).toFixed(1)
-        ),
-        preflopScenarioId: "SB_VS_BTN",
-      },
-      {
-        id: "3BET_CALL_OOP",
-        name: "Pozo 3-Beteado OOP (Caller: Defendiendo vs 3-Bet Fuera Posición)",
-        category: "3BET_POT_OOP",
-        categoryBadge: "3-Bet Pot OOP (Caller)",
-        categoryColor: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-        hands: Math.round(co.hands * 0.10 + mp.hands * 0.08),
-        expectedBb100: -15.0,
-        actualBb100: Number(
-          (-28.5 + (62.0 - co.foldTo3Bet) * 1.2).toFixed(1)
-        ),
-        deltaBb100: Number(
-          ((-28.5 + (62.0 - co.foldTo3Bet) * 1.2) - -15.0).toFixed(1)
-        ),
-        preflopScenarioId: "CO_RFI",
-      },
-
-      // 4. APERTURAS PREFLOP (RFI)
-      {
-        id: "BTN_RFI",
-        name: "BTN Open (Robo en Botón)",
-        category: "PREFLOP_RFI",
-        categoryBadge: "Preflop RFI",
-        categoryColor: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
-        hands: btn.hands,
-        expectedBb100: 36.0,
-        actualBb100: btn.bb100,
-        deltaBb100: Number((btn.bb100 - 36.0).toFixed(1)),
-        preflopScenarioId: "BTN_RFI",
-      },
-      {
-        id: "CO_RFI",
-        name: "CO Open (Apertura Cutoff)",
-        category: "PREFLOP_RFI",
-        categoryBadge: "Preflop RFI",
-        categoryColor: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
-        hands: co.hands,
-        expectedBb100: 24.5,
-        actualBb100: co.bb100,
-        deltaBb100: Number((co.bb100 - 24.5).toFixed(1)),
-        preflopScenarioId: "CO_RFI",
-      },
-      {
-        id: "MP_RFI",
-        name: "MP Open (Apertura Middle Position)",
-        category: "PREFLOP_RFI",
-        categoryBadge: "Preflop RFI",
-        categoryColor: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
-        hands: mp.hands,
-        expectedBb100: 18.0,
-        actualBb100: mp.bb100,
-        deltaBb100: Number((mp.bb100 - 18.0).toFixed(1)),
-        preflopScenarioId: "MP_RFI",
-      },
-      {
-        id: "UTG_RFI",
-        name: "UTG Open (Apertura Early Position)",
-        category: "PREFLOP_RFI",
-        categoryBadge: "Preflop RFI",
-        categoryColor: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
-        hands: utg.hands,
-        expectedBb100: 14.5,
-        actualBb100: utg.bb100,
-        deltaBb100: Number((utg.bb100 - 14.5).toFixed(1)),
-        preflopScenarioId: "UTG_RFI",
-      },
-
-      // 5. DEFENSA DE CIEGAS VS ROBO
-      {
-        id: "BB_VS_BTN",
-        name: "BB vs BTN Open (Defensa BB)",
-        category: "PREFLOP_DEFENSE",
-        categoryBadge: "Defensa Preflop",
-        categoryColor: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-        hands: Math.round(bb.hands * 0.44),
-        expectedBb100: -27.5,
-        actualBb100: bb.bb100,
-        deltaBb100: Number((bb.bb100 - -27.5).toFixed(1)),
-        preflopScenarioId: "BB_VS_BTN",
-      },
-      {
-        id: "SB_VS_BTN",
-        name: "SB vs BTN Open (Defensa SB)",
-        category: "PREFLOP_DEFENSE",
-        categoryBadge: "Defensa Preflop",
-        categoryColor: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-        hands: Math.round(sb.hands * 0.42),
-        expectedBb100: -14.0,
-        actualBb100: sb.bb100,
-        deltaBb100: Number((sb.bb100 - -14.0).toFixed(1)),
-        preflopScenarioId: "SB_VS_BTN",
-      },
-      {
-        id: "BB_VS_SB",
-        name: "BB vs SB Open (Guerra de Ciegas IP)",
-        category: "PREFLOP_DEFENSE",
-        categoryBadge: "Defensa Preflop",
-        categoryColor: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-        hands: Math.round(bb.hands * 0.32),
-        expectedBb100: -18.0,
-        actualBb100: Number((bb.bb100 * 0.72 + 1.2).toFixed(1)),
-        deltaBb100: Number((bb.bb100 * 0.72 + 1.2 - -18.0).toFixed(1)),
-        preflopScenarioId: "BB_VS_BTN",
-      },
-      {
-        id: "BB_VS_CO",
-        name: "BB vs CO Open (Defensa vs Cutoff)",
-        category: "PREFLOP_DEFENSE",
-        categoryBadge: "Defensa Preflop",
-        categoryColor: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-        hands: Math.round(bb.hands * 0.28),
-        expectedBb100: -32.0,
-        actualBb100: Number((bb.bb100 * 1.08).toFixed(1)),
-        deltaBb100: Number((bb.bb100 * 1.08 - -32.0).toFixed(1)),
-        preflopScenarioId: "BB_VS_BTN",
-      },
-
-      // 6. POZOS POSTFLOP SINGLE RAISED (SRP)
-      {
-        id: "BTN_VS_BB_SRP",
-        name: "BTN vs BB Single Raised Pot (C-Bet Flop IP)",
-        category: "POSTFLOP",
-        categoryBadge: "Postflop SRP",
-        categoryColor: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-        hands: Math.round(btn.hands * 0.28),
-        expectedBb100: 115.0,
-        actualBb100: Number(
-          (currentSummary.globalCbetFlop <= 67.0
-            ? 118.0
-            : 96.0 + (74.5 - currentSummary.globalCbetFlop) * 2.2
-          ).toFixed(1)
-        ),
-        deltaBb100: Number(
-          (
-            (currentSummary.globalCbetFlop <= 67.0
-              ? 118.0
-              : 96.0 + (74.5 - currentSummary.globalCbetFlop) * 2.2) - 115.0
-          ).toFixed(1)
-        ),
-        postflopSpotId: "BTN_VS_BB_SRP_AK7R",
-      },
-      {
-        id: "SB_VS_BB_SRP",
-        name: "SB vs BB SRP (Postflop OOP Guerra Ciegas)",
-        category: "POSTFLOP",
-        categoryBadge: "Postflop SRP",
-        categoryColor: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-        hands: Math.round(sb.hands * 0.22),
-        expectedBb100: 45.0,
-        actualBb100: Number((sb.bb100 > -15.0 ? 46.5 : 32.5).toFixed(1)),
-        deltaBb100: Number(
-          ((sb.bb100 > -15.0 ? 46.5 : 32.5) - 45.0).toFixed(1)
-        ),
-        postflopSpotId: "SB_VS_BB_SRP_963R",
-      },
-    ];
-  }, [currentSummary]);
-
-  const displayedKeySpots = useMemo(() => {
-    if (spotCategoryTab === "ALL") return keySpots;
-    if (spotCategoryTab === "ROLLED")
-      return keySpots.filter((s) => s.category === "ROLLED_POT");
-    if (spotCategoryTab === "3BET_IP")
-      return keySpots.filter((s) => s.category === "3BET_POT_IP");
-    if (spotCategoryTab === "3BET_OOP")
-      return keySpots.filter((s) => s.category === "3BET_POT_OOP");
-    if (spotCategoryTab === "RFI")
-      return keySpots.filter((s) => s.category === "PREFLOP_RFI");
-    if (spotCategoryTab === "DEFENSE")
-      return keySpots.filter((s) => s.category === "PREFLOP_DEFENSE");
-    if (spotCategoryTab === "POSTFLOP")
-      return keySpots.filter((s) => s.category === "POSTFLOP");
-    return keySpots;
-  }, [keySpots, spotCategoryTab]);
-
-  const spotsAboveExpected = keySpots.filter((s) => s.deltaBb100 >= 0);
-  const spotsBelowExpected = keySpots.filter((s) => s.deltaBb100 < 0);
+  // Spots reales consultados directamente en PostgreSQL / Supabase con filtros exactos de PT4
+  const customSpots: SpotStat[] = currentSummary.spots || [];
+  const baselineSpots: SpotStat[] = baselineSummary.spots || [];
 
   function applyPreset(preset: SampleFilterPreset) {
     if (preset === "CUSTOM_DATE") {
@@ -673,10 +388,12 @@ export default function Pt4AnalyticsDashboard({
                 <span className="text-xs font-semibold text-slate-300">
                   {currentSummary.totalHands.toLocaleString()} manos ({comparison.handsRatioPct}% de tu base total)
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-emerald-400" />
-                  {spotsAboveExpected.length} spots en zona óptima
-                </span>
+                {customSpots.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-emerald-400" />
+                    {customSpots.length} spot{customSpots.length === 1 ? "" : "s"} real{customSpots.length === 1 ? "" : "es"}
+                  </span>
+                )}
               </div>
               <p className="text-xs sm:text-sm font-medium text-slate-200 pt-1">
                 {comparison.trendText}
@@ -818,33 +535,37 @@ export default function Pt4AnalyticsDashboard({
           </div>
         </div>
 
-        {/* Spots in Target Card */}
+        {/* Custom Spots Card */}
         <div className="bg-slate-900 border border-slate-700 rounded-xl p-5">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-slate-400">
-              Spots en Rango Óptimo
+              Spots Configurados (PT4)
             </span>
             <Target className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-xl font-bold text-emerald-400">
-            {spotsAboveExpected.length} / {keySpots.length} spots
+            {customSpots.length} {customSpots.length === 1 ? "spot" : "spots"}
           </div>
           <div className="mt-2 text-xs text-slate-400">
-            {spotsBelowExpected.length} spots con margen de mejora EV
+            {(
+              customSpots.find((s) => s.id === "ROLL_TOTAL")?.hands ??
+              customSpots.reduce((acc, s) => acc + s.hands, 0)
+            ).toLocaleString()}{" "}
+            manos en Pozos Rolleados
           </div>
         </div>
       </div>
 
-      {/* ---------------- PRINCIPALES SPOTS (TOP SPOTS MÁS JUGADOS) ---------------- */}
+      {/* ---------------- PRINCIPALES SPOTS (FILTROS EXACTOS PT4) ---------------- */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 sm:p-6 overflow-x-auto">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div>
             <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
               <Target className="w-5 h-5 text-indigo-400" />
-              Principales Spots (Winrate Esperado vs Obtenido)
+              Spots Personalizados (Filtros Exactos PT4)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Comparativa directa entre el winrate esperado (GTO) y tu winrate real obtenido en los spots más frecuentes de Cash 6-Max.
+              Calculados directamente desde PostgreSQL con tus filtros exactos de PokerTracker 4 (sin estimaciones).
             </p>
           </div>
           <button
@@ -855,170 +576,145 @@ export default function Pt4AnalyticsDashboard({
           </button>
         </div>
 
-        {/* Category Tabs for Spots Table */}
-        <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-slate-800/80 mb-4 text-xs">
-          <button
-            onClick={() => setSpotCategoryTab("ALL")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              spotCategoryTab === "ALL"
-                ? "bg-indigo-600 text-white font-semibold shadow"
-                : "bg-slate-950/80 hover:bg-slate-800 text-slate-300 border border-slate-800"
-            }`}
-          >
-            Todos ({keySpots.length})
-          </button>
-          <button
-            onClick={() => setSpotCategoryTab("ROLLED")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              spotCategoryTab === "ROLLED"
-                ? "bg-cyan-600 text-white font-semibold shadow"
-                : "bg-slate-950/80 hover:bg-slate-800 text-cyan-300 border border-slate-800"
-            }`}
-          >
-            Pozos Rolleados ({keySpots.filter((s) => s.category === "ROLLED_POT").length})
-          </button>
-          <button
-            onClick={() => setSpotCategoryTab("3BET_IP")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              spotCategoryTab === "3BET_IP"
-                ? "bg-purple-600 text-white font-semibold shadow"
-                : "bg-slate-950/80 hover:bg-slate-800 text-purple-300 border border-slate-800"
-            }`}
-          >
-            3-Bet IP ({keySpots.filter((s) => s.category === "3BET_POT_IP").length})
-          </button>
-          <button
-            onClick={() => setSpotCategoryTab("3BET_OOP")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              spotCategoryTab === "3BET_OOP"
-                ? "bg-rose-600 text-white font-semibold shadow"
-                : "bg-slate-950/80 hover:bg-slate-800 text-rose-300 border border-slate-800"
-            }`}
-          >
-            3-Bet OOP ({keySpots.filter((s) => s.category === "3BET_POT_OOP").length})
-          </button>
-          <button
-            onClick={() => setSpotCategoryTab("RFI")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              spotCategoryTab === "RFI"
-                ? "bg-indigo-600 text-white font-semibold shadow"
-                : "bg-slate-950/80 hover:bg-slate-800 text-slate-300 border border-slate-800"
-            }`}
-          >
-            Aperturas RFI ({keySpots.filter((s) => s.category === "PREFLOP_RFI").length})
-          </button>
-          <button
-            onClick={() => setSpotCategoryTab("DEFENSE")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              spotCategoryTab === "DEFENSE"
-                ? "bg-amber-600 text-white font-semibold shadow"
-                : "bg-slate-950/80 hover:bg-slate-800 text-slate-300 border border-slate-800"
-            }`}
-          >
-            Defensa Ciegas ({keySpots.filter((s) => s.category === "PREFLOP_DEFENSE").length})
-          </button>
-          <button
-            onClick={() => setSpotCategoryTab("POSTFLOP")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              spotCategoryTab === "POSTFLOP"
-                ? "bg-emerald-600 text-white font-semibold shadow"
-                : "bg-slate-950/80 hover:bg-slate-800 text-slate-300 border border-slate-800"
-            }`}
-          >
-            Postflop SRP ({keySpots.filter((s) => s.category === "POSTFLOP").length})
-          </button>
-        </div>
+        {customSpots.length === 0 ? (
+          <div className="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400">
+            No hay spots reales sincronizados todavía para esta muestra. Ejecuta el sincronizador o conecta PT4 local para calcular tus filtros.
+          </div>
+        ) : (
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400 text-[11px]">
+                <th className="py-3 px-3">Spot</th>
+                <th className="py-3 px-3">Categoría</th>
+                <th className="py-3 px-3">Manos</th>
+                <th className="py-3 px-3">Ganancia</th>
+                <th className="py-3 px-3">bb/100</th>
+                <th className="py-3 px-3">EV bb/100</th>
+                <th className="py-3 px-3">C-Bet F / T</th>
+                <th className="py-3 px-3">WTSD / W$SD / WWSF</th>
+                <th className="py-3 px-3 text-right">Estrategia</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {customSpots.map((spot) => {
+                const baseSpot = baselineSpots.find((b) => b.id === spot.id);
+                const deltaBb =
+                  comparison.isFiltered && baseSpot
+                    ? Number((spot.bb100 - baseSpot.bb100).toFixed(1))
+                    : 0;
+                const isPositive = spot.bb100 >= 0;
 
-        <table className="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr className="border-b border-slate-800 text-slate-400 text-[11px]">
-              <th className="py-3 px-3">Spot Principal</th>
-              <th className="py-3 px-3">Categoría</th>
-              <th className="py-3 px-3">Muestra (Manos)</th>
-              <th className="py-3 px-3">Winrate Esperado (GTO)</th>
-              <th className="py-3 px-3">Winrate Obtenido</th>
-              <th className="py-3 px-3">Diferencia (EV)</th>
-              <th className="py-3 px-3 text-right">Estrategia</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800/70">
-            {displayedKeySpots.map((spot) => {
-              const isPositive = spot.deltaBb100 >= 0;
-              return (
-                <tr
-                  key={spot.id}
-                  className="hover:bg-slate-800/40 transition-colors group"
-                >
-                  <td className="py-3.5 px-3 font-semibold text-white">
-                    {spot.name}
-                  </td>
-                  <td className="py-3.5 px-3">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${spot.categoryColor}`}
-                    >
-                      {spot.categoryBadge}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-3 text-slate-300 font-medium">
-                    ~{spot.hands.toLocaleString()}
-                  </td>
-                  <td className="py-3.5 px-3 font-semibold text-slate-300">
-                    {spot.expectedBb100 > 0
-                      ? `+${spot.expectedBb100.toFixed(1)}`
-                      : spot.expectedBb100.toFixed(1)}{" "}
-                    bb/100
-                  </td>
-                  <td className="py-3.5 px-3">
-                    <span
-                      className={`font-bold ${
-                        isPositive ? "text-emerald-400" : "text-amber-400"
-                      }`}
-                    >
-                      {spot.actualBb100 > 0
-                        ? `+${spot.actualBb100.toFixed(1)}`
-                        : spot.actualBb100.toFixed(1)}{" "}
-                      bb/100
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-3">
-                    <span
-                      className={`inline-flex items-center gap-1 font-bold ${
-                        isPositive ? "text-emerald-400" : "text-rose-400"
-                      }`}
-                    >
-                      {isPositive ? (
-                        <TrendingUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <TrendingDown className="w-3.5 h-3.5" />
+                return (
+                  <tr
+                    key={spot.id}
+                    className={`hover:bg-slate-800/40 transition-colors group ${
+                      spot.id === "ROLL_TOTAL" ? "bg-cyan-950/20" : ""
+                    }`}
+                  >
+                    <td className="py-3.5 px-3">
+                      <span
+                        className={`block ${
+                          spot.id === "ROLL_TOTAL"
+                            ? "font-bold text-white"
+                            : "font-medium text-slate-200 pl-3"
+                        }`}
+                        title={spot.filterDescription}
+                      >
+                        {spot.id === "ROLL_TOTAL" ? spot.name : `↳ ${spot.name}`}
+                      </span>
+                      {spot.filterDescription && (
+                        <span
+                          className={`text-[10px] text-slate-500 block max-w-md truncate mt-0.5 ${
+                            spot.id === "ROLL_TOTAL" ? "" : "pl-3"
+                          }`}
+                        >
+                          {spot.filterDescription}
+                        </span>
                       )}
-                      {isPositive ? `+${spot.deltaBb100}` : spot.deltaBb100} bb/100
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-3 text-right">
-                    {spot.preflopScenarioId && (
-                      <button
-                        onClick={() =>
-                          onOpenPreflopScenario(spot.preflopScenarioId!)
-                        }
-                        className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white border border-slate-700 font-medium transition-all"
-                      >
-                        Ver Rango
-                      </button>
-                    )}
-                    {spot.postflopSpotId && (
-                      <button
-                        onClick={() => onOpenPostflopSpot(spot.postflopSpotId!)}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white border border-slate-700 font-medium transition-all"
-                      >
-                        Ver Postflop
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold border bg-cyan-500/15 text-cyan-300 border-cyan-500/30 whitespace-nowrap">
+                        {spot.category}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 text-slate-200 font-semibold font-mono">
+                      {spot.hands.toLocaleString()}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono font-semibold">
+                      <span className={spot.netWonUsd >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                        {spot.netWonUsd >= 0
+                          ? `+$${spot.netWonUsd.toLocaleString()}`
+                          : `-$${Math.abs(spot.netWonUsd).toLocaleString()}`}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`font-bold font-mono ${
+                            isPositive ? "text-emerald-400" : "text-rose-400"
+                          }`}
+                        >
+                          {spot.bb100 > 0 ? `+${spot.bb100.toFixed(1)}` : spot.bb100.toFixed(1)}
+                        </span>
+                        {comparison.isFiltered && deltaBb !== 0 && (
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              deltaBb > 0 ? "text-emerald-400" : "text-rose-400"
+                            }`}
+                          >
+                            ({deltaBb > 0 ? `+${deltaBb}` : deltaBb})
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3 font-mono font-semibold text-slate-200">
+                      {spot.evBb100 > 0 ? `+${spot.evBb100.toFixed(1)}` : spot.evBb100.toFixed(1)}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono text-slate-200 whitespace-nowrap">
+                      {spot.id === "ROLL_PF_FOLD" ? (
+                        <span className="text-slate-500">—</span>
+                      ) : (
+                        <>
+                          {spot.cbetFlop}% <span className="text-slate-500">/</span> {spot.cbetTurn}%
+                        </>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono text-slate-200 whitespace-nowrap">
+                      {spot.id === "ROLL_PF_FOLD" ? (
+                        <span className="text-slate-500">—</span>
+                      ) : (
+                        <>
+                          {spot.wtsd}% <span className="text-slate-500">/</span> {spot.wsd}%{" "}
+                          <span className="text-slate-500">/</span> {spot.wwsf}%
+                        </>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-3 text-right">
+                      {spot.linkedPreflopScenarioId && (
+                        <button
+                          onClick={() =>
+                            onOpenPreflopScenario(spot.linkedPreflopScenarioId!)
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white border border-slate-700 font-medium transition-all"
+                        >
+                          Ver Rango
+                        </button>
+                      )}
+                      {spot.linkedPostflopSpotId && (
+                        <button
+                          onClick={() => onOpenPostflopSpot(spot.linkedPostflopSpotId!)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white border border-slate-700 font-medium transition-all"
+                        >
+                          Ver Postflop
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {/* ---------------- POSITION TABLE ---------------- */}

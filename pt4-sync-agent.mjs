@@ -285,6 +285,139 @@ function formatSummary(rows, playerName, database, preset, liveMeta) {
   };
 }
 
+// Spots personalizados con filtros exactos de PokerTracker 4
+const BASE_ROLL_CLAUSE = `
+  s.flg_p_first_raise
+  AND s.cnt_p_face_limpers > 0
+  AND NOT COALESCE(s.flg_p_3bet_def_opp, false)
+  AND NOT COALESCE(s.flg_p_4bet_opp, false)
+`;
+
+const CUSTOM_SPOTS = [
+  {
+    id: "ROLL_TOTAL",
+    name: "Roll Total (incl. Folds PF)",
+    category: "Pozos Rolleados",
+    whereClause: BASE_ROLL_CLAUSE,
+    filterDescription:
+      "Iso-Raise vs Limpers sin 3-bet (IP + OOP + manos donde todos foldearon preflop)",
+    linkedPreflopScenarioId: "BTN_RFI",
+  },
+  {
+    id: "ROLL_IP",
+    name: "Roll IP",
+    category: "Pozos Rolleados",
+    whereClause: `${BASE_ROLL_CLAUSE} AND s.flg_f_saw AND s.flg_f_has_position`,
+    filterDescription:
+      "Iso-Raise vs Limpers sin 3-bet · Vio Flop en Posición (IP)",
+    linkedPreflopScenarioId: "BTN_RFI",
+  },
+  {
+    id: "ROLL_OOP",
+    name: "Roll OOP",
+    category: "Pozos Rolleados",
+    whereClause: `${BASE_ROLL_CLAUSE} AND s.flg_f_saw AND NOT s.flg_f_has_position`,
+    filterDescription:
+      "Iso-Raise vs Limpers sin 3-bet · Vio Flop Fuera de Posición (OOP)",
+    linkedPreflopScenarioId: "SB_VS_BTN",
+  },
+  {
+    id: "ROLL_PF_FOLD",
+    name: "Roll (Todos foldean PF)",
+    category: "Pozos Rolleados",
+    whereClause: `${BASE_ROLL_CLAUSE} AND NOT s.flg_f_saw`,
+    filterDescription:
+      "Iso-Raise vs Limpers sin 3-bet · Todos los rivales foldearon preflop",
+    linkedPreflopScenarioId: "BTN_RFI",
+  },
+];
+
+function buildSpotsSql(filterClause) {
+  const parts = CUSTOM_SPOTS.map(
+    (spot) => `
+    SELECT
+      '${spot.id}' AS spot_id,
+      COUNT(id_hand) AS hands,
+      SUM(CASE WHEN flg_f_saw THEN 1 ELSE 0 END) AS saw_flop_cnt,
+      SUM(amt_won) AS net_won,
+      SUM(bb_won) AS total_bb_won,
+      SUM(ev_bb_won) AS total_ev_bb_won,
+      SUM(CASE WHEN flg_f_cbet THEN 1 ELSE 0 END) AS cbet_f_cnt,
+      SUM(CASE WHEN flg_f_cbet_opp THEN 1 ELSE 0 END) AS cbet_f_opp,
+      SUM(CASE WHEN flg_t_cbet THEN 1 ELSE 0 END) AS cbet_t_cnt,
+      SUM(CASE WHEN flg_t_cbet_opp THEN 1 ELSE 0 END) AS cbet_t_opp,
+      SUM(CASE WHEN flg_showdown THEN 1 ELSE 0 END) AS wtsd_cnt,
+      SUM(CASE WHEN flg_showdown AND flg_won_hand THEN 1 ELSE 0 END) AS wsd_cnt,
+      SUM(CASE WHEN flg_f_saw AND flg_won_hand THEN 1 ELSE 0 END) AS wwsf_cnt
+    FROM base
+    WHERE (${spot.whereClause.replace(/\bs\./g, "")})
+  `
+  ).join("\nUNION ALL\n");
+
+  return `
+    WITH base AS (
+      SELECT
+        s.id_hand,
+        s.flg_p_first_raise,
+        s.cnt_p_face_limpers,
+        s.flg_p_3bet_def_opp,
+        s.flg_p_4bet_opp,
+        s.flg_f_saw,
+        s.flg_f_has_position,
+        s.flg_f_cbet,
+        s.flg_f_cbet_opp,
+        s.flg_t_cbet,
+        s.flg_t_cbet_opp,
+        s.flg_showdown,
+        s.flg_won_hand,
+        s.amt_won,
+        CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END AS bb_won,
+        CASE WHEN l.amt_bb > 0 THEN (COALESCE(s.amt_expected_won, s.amt_won) / l.amt_bb) ELSE 0 END AS ev_bb_won
+      FROM cash_hand_player_statistics s
+      LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
+      WHERE s.id_player = $1 ${filterClause}
+        AND (${BASE_ROLL_CLAUSE})
+    )
+    ${parts}
+  `;
+}
+
+function formatSpotRows(rows) {
+  const pct = (n, d) => (d > 0 ? Number(((n / d) * 100).toFixed(1)) : 0);
+  return CUSTOM_SPOTS.map((def) => {
+    const r = rows.find((row) => row.spot_id === def.id) || {};
+    const hands = Number(r.hands || 0);
+    const sawFlop = Number(r.saw_flop_cnt || 0);
+    const netWon = Number(r.net_won || 0);
+    const totalBbWon = Number(r.total_bb_won || 0);
+    const totalEvBbWon = Number(r.total_ev_bb_won || 0);
+    const cbetFCnt = Number(r.cbet_f_cnt || 0);
+    const cbetFOpp = Number(r.cbet_f_opp || 0);
+    const cbetTCnt = Number(r.cbet_t_cnt || 0);
+    const cbetTOpp = Number(r.cbet_t_opp || 0);
+    const wtsdCnt = Number(r.wtsd_cnt || 0);
+    const wsdCnt = Number(r.wsd_cnt || 0);
+    const wwsfCnt = Number(r.wwsf_cnt || 0);
+    return {
+      id: def.id,
+      name: def.name,
+      category: def.category,
+      hands,
+      netWonUsd: Number(netWon.toFixed(2)),
+      bb100: hands > 0 ? Number(((totalBbWon / hands) * 100).toFixed(1)) : 0,
+      evBb100: hands > 0 ? Number(((totalEvBbWon / hands) * 100).toFixed(1)) : 0,
+      cbetFlop: pct(cbetFCnt, cbetFOpp),
+      cbetTurn: pct(cbetTCnt, cbetTOpp),
+      wtsd: pct(wtsdCnt, sawFlop),
+      wsd: pct(wsdCnt, wtsdCnt),
+      wwsf: pct(wwsfCnt, sawFlop),
+      filterDescription: def.filterDescription,
+      linkedPreflopScenarioId: def.linkedPreflopScenarioId,
+      linkedPostflopSpotId: def.linkedPostflopSpotId,
+    };
+  });
+}
+
 function buildStatsSql(filterClause) {
   return `
     SELECT
@@ -421,7 +554,11 @@ async function syncOnce() {
     const snapshots = [];
 
     for (const preset of SYNC_PRESETS) {
-      const statsRes = await client.query(buildStatsSql(getFilterClause(preset)), [
+      const fClause = getFilterClause(preset);
+      const statsRes = await client.query(buildStatsSql(fClause), [
+        hero.id_player,
+      ]);
+      const spotsRes = await client.query(buildSpotsSql(fClause), [
         hero.id_player,
       ]);
       const summary = formatSummary(
@@ -431,6 +568,7 @@ async function syncOnce() {
         preset,
         liveMeta
       );
+      summary.spots = formatSpotRows(spotsRes.rows);
       snapshots.push({
         player_name: hero.player_name,
         preset,

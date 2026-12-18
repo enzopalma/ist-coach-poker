@@ -18,6 +18,25 @@ export interface PositionStats {
   evBb100: number;
 }
 
+export interface SpotStat {
+  id: string;
+  name: string;
+  category: string;
+  hands: number;
+  netWonUsd: number;
+  bb100: number;
+  evBb100: number;
+  cbetFlop: number;
+  cbetTurn: number;
+  wtsd: number;
+  wsd: number;
+  wwsf: number;
+  filterDescription?: string;
+  expectedBb100?: number;
+  linkedPreflopScenarioId?: string;
+  linkedPostflopSpotId?: string;
+}
+
 export interface Pt4DatabaseSummary {
   source: "DEMO" | "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "CSV_IMPORT";
   playerName: string;
@@ -37,6 +56,7 @@ export interface Pt4DatabaseSummary {
   globalWsd: number;
   globalWwsf: number;
   positions: Record<Position, PositionStats>;
+  spots?: SpotStat[];
   lastHandAt?: string | null;
   handsToday?: number;
   handsLastHour?: number;
