@@ -494,7 +494,7 @@ export default function SessionCooldown({
                 <Save className="w-3.5 h-3.5" />
                 <span>
                   {pendingSession
-                    ? "Guardar Cierre y Vincular al Diferencial"
+                    ? "Guardar Cierre y Vincular al Análisis"
                     : "Registrar Cierre de Sesión"}
                 </span>
               </button>
@@ -516,7 +516,7 @@ export default function SessionCooldown({
 
           {history.length === 0 ? (
             <div className="py-10 text-center text-slate-500 text-xs">
-              Aún no has registrado cierres de sesión. Al terminar tu sesión en el reloj, completa el Cool-down para guardar el registro vinculado aquí y en tu análisis de diferencial.
+              Aún no has registrado cierres de sesión. Al terminar tu sesión en el reloj, completa el Cool-down para guardar el registro vinculado aquí y en tu análisis por mesas simultáneas y volumen.
             </div>
           ) : (
             <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">

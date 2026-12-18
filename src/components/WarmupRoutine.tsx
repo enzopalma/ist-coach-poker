@@ -718,7 +718,7 @@ export default function WarmupRoutine({
               <div className="flex items-center gap-2">
                 <BarChart2 className="w-4 h-4 text-indigo-400" />
                 <h3 className="text-sm font-semibold text-white">
-                  Diferencial por Mesas y Volumen
+                  Análisis por mesas simultáneas y por volumen
                 </h3>
               </div>
 
@@ -732,7 +732,7 @@ export default function WarmupRoutine({
                       : "text-slate-400 hover:text-white"
                   }`}
                 >
-                  Diferencial
+                  Análisis
                 </button>
                 <button
                   type="button"
