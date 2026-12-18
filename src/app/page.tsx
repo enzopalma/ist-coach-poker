@@ -26,19 +26,21 @@ import ExploitGuide from "@/components/ExploitGuide";
 import Pt4ConnectionModal from "@/components/Pt4ConnectionModal";
 import {
   ActiveSessionState,
+  PendingCooldownSession,
   SavedSessionRecord,
   SessionQuality,
-  TableSpeedMode,
   computeLiveSessionMetrics,
   createInitialSessionState,
   extractPt4Anchor,
+  flushTableSegment,
   formatClock,
-  getDefaultHandsPerTableHour,
   getElapsedSeconds,
   isLivePt4Source,
   loadActiveSession,
+  loadPendingCooldown,
   loadSessionHistory,
   persistActiveSession,
+  persistPendingCooldown,
   persistSessionHistory,
 } from "@/lib/sessionTracker";
 import {
@@ -110,6 +112,7 @@ export default function HomePage() {
     createInitialSessionState()
   );
   const [sessionHistory, setSessionHistory] = useState<SavedSessionRecord[]>([]);
+  const [pendingCooldown, setPendingCooldown] = useState<PendingCooldownSession | null>(null);
   const [sessionNowMs, setSessionNowMs] = useState<number>(() => Date.now());
   const sessionHydratedRef = useRef(false);
 
@@ -348,6 +351,7 @@ export default function HomePage() {
 
       setLiveSession(loadActiveSession());
       setSessionHistory(loadSessionHistory());
+      setPendingCooldown(loadPendingCooldown());
       setSessionNowMs(Date.now());
       sessionHydratedRef.current = true;
     } catch {
@@ -393,14 +397,14 @@ export default function HomePage() {
     };
   }, [liveSession.isRunning]);
 
-  // Sincronizar manos reales, resultados BB y muestreo de mesas desde PT4 al actualizarse
+  // Sincronizar manos reales, resultados BB y cantidad de mesas abiertas desde PT4
   useEffect(() => {
     if (!sessionHydratedRef.current) return;
     const currentAnchor = extractPt4Anchor(baselineSummary);
     if (!currentAnchor) return;
 
     const liveTables = dbSummary.activeTablesLive ?? baselineSummary.activeTablesLive ?? 0;
-    const syncStamp = dbSummary.syncedAt || baselineSummary.syncedAt || null;
+    const now = Date.now();
 
     setLiveSession((prev) => {
       const prevAnchor = prev.lastPt4Anchor;
@@ -409,30 +413,39 @@ export default function HomePage() {
         prevAnchor.source === currentAnchor.source &&
         prevAnchor.playerName === currentAnchor.playerName;
 
-      // Si el reloj está pausado, solo actualizar el ancla para no sumar manos jugadas en pausa
+      // Si el reloj está pausado, solo actualizar el ancla y el conteo actual de mesas (sin acumular tiempo)
       if (!prev.isRunning) {
+        const nextTables = prev.manualTableOverride ? prev.currentTables : liveTables;
         if (
           sameStream &&
           prevAnchor.totalHands === currentAnchor.totalHands &&
-          prevAnchor.totalBbWon === currentAnchor.totalBbWon
+          prevAnchor.totalBbWon === currentAnchor.totalBbWon &&
+          prev.currentTables === nextTables
         ) {
           return prev;
         }
         return {
           ...prev,
+          currentTables: nextTables,
           lastPt4Anchor: currentAnchor,
         };
       }
 
-      // Si el reloj está corriendo y aún no había ancla o cambió la fuente/jugador, anclar ahora
+      // Si el reloj está corriendo y cambió el número de mesas activas en PT4, cerrar tramo anterior e iniciar el nuevo
+      let nextState = prev;
+      if (!prev.manualTableOverride && liveTables !== prev.currentTables) {
+        const flushed = flushTableSegment(prev, now, true);
+        nextState = {
+          ...flushed,
+          currentTables: liveTables,
+        };
+      }
+
+      // Si aún no había ancla o cambió la fuente/jugador, anclar ahora sin sumar saltos falsos
       if (!sameStream) {
-        const shouldSample = liveTables > 0 && syncStamp !== prev.lastSampledSyncAt;
         return {
-          ...prev,
+          ...nextState,
           lastPt4Anchor: currentAnchor,
-          pt4TableSamplesSum: shouldSample ? prev.pt4TableSamplesSum + liveTables : prev.pt4TableSamplesSum,
-          pt4TableSamplesCount: shouldSample ? prev.pt4TableSamplesCount + 1 : prev.pt4TableSamplesCount,
-          lastSampledSyncAt: shouldSample ? syncStamp : prev.lastSampledSyncAt,
         };
       }
 
@@ -444,21 +457,16 @@ export default function HomePage() {
       const deltaUsd =
         deltaHands > 0 ? Number((currentAnchor.netWonUsd - prevAnchor.netWonUsd).toFixed(2)) : 0;
 
-      const shouldSample = liveTables > 0 && syncStamp !== prev.lastSampledSyncAt;
-
-      if (deltaHands === 0 && !shouldSample) {
+      if (deltaHands === 0 && nextState === prev) {
         return prev;
       }
 
       return {
-        ...prev,
-        pt4Hands: prev.pt4Hands + deltaHands,
-        pt4BbWon: Number((prev.pt4BbWon + deltaBb).toFixed(2)),
-        pt4EvBbWon: Number((prev.pt4EvBbWon + deltaEvBb).toFixed(2)),
-        pt4NetWonUsd: Number((prev.pt4NetWonUsd + deltaUsd).toFixed(2)),
-        pt4TableSamplesSum: shouldSample ? prev.pt4TableSamplesSum + liveTables : prev.pt4TableSamplesSum,
-        pt4TableSamplesCount: shouldSample ? prev.pt4TableSamplesCount + 1 : prev.pt4TableSamplesCount,
-        lastSampledSyncAt: shouldSample ? syncStamp : prev.lastSampledSyncAt,
+        ...nextState,
+        pt4Hands: nextState.pt4Hands + deltaHands,
+        pt4BbWon: Number((nextState.pt4BbWon + deltaBb).toFixed(2)),
+        pt4EvBbWon: Number((nextState.pt4EvBbWon + deltaEvBb).toFixed(2)),
+        pt4NetWonUsd: Number((nextState.pt4NetWonUsd + deltaUsd).toFixed(2)),
         lastPt4Anchor: deltaHands > 0 ? currentAnchor : prevAnchor,
       };
     });
@@ -474,36 +482,39 @@ export default function HomePage() {
     setSessionNowMs(now);
 
     if (liveSession.isRunning) {
-      // Pausar: consolidar segundos acumulados
+      // Pausar: consolidar segundos de reloj y tramo actual de mesas abiertas
       const elapsed = getElapsedSeconds(liveSession, now);
-      setLiveSession((prev) => ({
-        ...prev,
-        isRunning: false,
-        accumulatedSeconds: elapsed,
-        segmentStartedAtMs: null,
-      }));
+      setLiveSession((prev) => {
+        const flushed = flushTableSegment(prev, now, false);
+        return {
+          ...flushed,
+          isRunning: false,
+          accumulatedSeconds: elapsed,
+          segmentStartedAtMs: null,
+        };
+      });
     } else {
-      // Iniciar / Reanudar: anclar PT4 actual y asegurar polling activo
+      // Iniciar / Reanudar: anclar PT4 actual, leer mesas abiertas y activar polling
       const currentAnchor = extractPt4Anchor(baselineSummary);
       const liveTables = dbSummary.activeTablesLive ?? baselineSummary.activeTablesLive ?? 0;
-      const syncStamp = dbSummary.syncedAt || baselineSummary.syncedAt || null;
 
       setLiveSession((prev) => {
-        const shouldSampleNow =
-          currentAnchor !== null && liveTables > 0 && syncStamp !== prev.lastSampledSyncAt;
+        const resolvedTables = prev.manualTableOverride
+          ? prev.currentTables
+          : currentAnchor
+          ? liveTables
+          : prev.currentTables > 0
+          ? prev.currentTables
+          : 4;
+
         return {
           ...prev,
           isRunning: true,
           startedAtIso: prev.startedAtIso || new Date(now).toISOString(),
           segmentStartedAtMs: now,
+          currentTables: resolvedTables,
+          tableSegmentStartedAtMs: now,
           lastPt4Anchor: currentAnchor ?? prev.lastPt4Anchor,
-          pt4TableSamplesSum: shouldSampleNow
-            ? prev.pt4TableSamplesSum + liveTables
-            : prev.pt4TableSamplesSum,
-          pt4TableSamplesCount: shouldSampleNow
-            ? prev.pt4TableSamplesCount + 1
-            : prev.pt4TableSamplesCount,
-          lastSampledSyncAt: shouldSampleNow ? syncStamp : prev.lastSampledSyncAt,
         };
       });
 
@@ -519,26 +530,39 @@ export default function HomePage() {
 
   function handleResetSession() {
     const currentAnchor = extractPt4Anchor(baselineSummary);
-    setLiveSession((prev) => ({
-      ...createInitialSessionState(prev.tableSpeed, prev.handsPerTableHour),
+    const liveTables = dbSummary.activeTablesLive ?? baselineSummary.activeTablesLive ?? 0;
+    setLiveSession({
+      ...createInitialSessionState(currentAnchor ? liveTables : 0),
       lastPt4Anchor: currentAnchor,
-    }));
+    });
   }
 
-  function handleSetTableSpeed(speed: TableSpeedMode) {
-    setLiveSession((prev) => ({
-      ...prev,
-      tableSpeed: speed,
-      handsPerTableHour: getDefaultHandsPerTableHour(speed),
-    }));
+  function handleSetCurrentTables(tables: number) {
+    const clamped = Math.max(0, Math.min(24, Math.round(tables)));
+    const now = Date.now();
+    setSessionNowMs(now);
+    setLiveSession((prev) => {
+      const flushed = prev.isRunning ? flushTableSegment(prev, now, true) : prev;
+      return {
+        ...flushed,
+        currentTables: clamped,
+        manualTableOverride: true,
+      };
+    });
   }
 
-  function handleSetHandsPerTableHour(rate: number) {
-    const clamped = Math.max(30, Math.min(400, Math.round(rate)));
-    setLiveSession((prev) => ({
-      ...prev,
-      handsPerTableHour: clamped,
-    }));
+  function handleUseAutoPt4Tables() {
+    const liveTables = dbSummary.activeTablesLive ?? baselineSummary.activeTablesLive ?? 0;
+    const now = Date.now();
+    setSessionNowMs(now);
+    setLiveSession((prev) => {
+      const flushed = prev.isRunning ? flushTableSegment(prev, now, true) : prev;
+      return {
+        ...flushed,
+        currentTables: liveTables,
+        manualTableOverride: false,
+      };
+    });
   }
 
   function handleAdjustManualHands(delta: number) {
@@ -551,20 +575,11 @@ export default function HomePage() {
     });
   }
 
-  function handleSaveCurrentSession(options: {
-    bbWonOverride?: number | null;
-    gameQuality?: SessionQuality;
-    notes?: string;
-  }) {
+  function handleFinishSessionToCooldown() {
     const now = Date.now();
     const metrics = computeLiveSessionMetrics(liveSession, now);
     const hasPt4Bb = liveSession.pt4Hands > 0;
-    const resolvedBbWon =
-      options.bbWonOverride !== undefined
-        ? options.bbWonOverride
-        : hasPt4Bb
-        ? liveSession.pt4BbWon
-        : null;
+    const resolvedBbWon = hasPt4Bb ? liveSession.pt4BbWon : null;
     const resolvedEvBbWon = hasPt4Bb ? liveSession.pt4EvBbWon : null;
     const resolvedBb100 =
       resolvedBbWon !== null && metrics.totalHands > 0
@@ -575,42 +590,75 @@ export default function HomePage() {
         ? Number(((resolvedEvBbWon / metrics.totalHands) * 100).toFixed(1))
         : null;
 
-    const source: SavedSessionRecord["source"] = isLivePt4Source(baselineSummary.source)
+    const source: PendingCooldownSession["source"] = isLivePt4Source(baselineSummary.source)
       ? baselineSummary.source
       : "MANUAL";
 
-    const avgTables =
-      metrics.paceAvgTables > 0
-        ? metrics.paceAvgTables
-        : metrics.pt4AvgTables ?? 0;
+    const breakdownRecord: Record<string, number> = {};
+    for (const entry of metrics.tableBreakdown) {
+      breakdownRecord[String(entry.tables)] = entry.seconds;
+    }
 
-    const newRecord: SavedSessionRecord = {
+    const pending: PendingCooldownSession = {
       id: `sess-${now}`,
-      startedAtIso: liveSession.startedAtIso || new Date(now - metrics.elapsedSeconds * 1000).toISOString(),
+      startedAtIso:
+        liveSession.startedAtIso || new Date(now - metrics.elapsedSeconds * 1000).toISOString(),
       endedAtIso: new Date(now).toISOString(),
       durationSeconds: Math.max(1, metrics.elapsedSeconds),
       hands: metrics.totalHands,
       handsPerHour: metrics.handsPerHour,
-      avgTables,
-      paceAvgTables: metrics.paceAvgTables,
-      pt4AvgTables: metrics.pt4AvgTables,
-      tableSpeed: liveSession.tableSpeed,
-      handsPerTableHour: liveSession.handsPerTableHour,
+      avgTables: metrics.avgTables,
+      tableTimeBreakdown: Object.keys(breakdownRecord).length > 0 ? breakdownRecord : undefined,
       bbWon: resolvedBbWon,
       evBbWon: resolvedEvBbWon,
       bb100: resolvedBb100,
       evBb100: resolvedEvBb100,
       netWonUsd: hasPt4Bb ? liveSession.pt4NetWonUsd : null,
       source,
-      gameQuality: options.gameQuality,
-      notes: options.notes?.trim() || undefined,
     };
 
-    const nextHistory = [newRecord, ...sessionHistory];
-    setSessionHistory(nextHistory);
-    persistSessionHistory(nextHistory);
+    setPendingCooldown(pending);
+    persistPendingCooldown(pending);
     handleResetSession();
-    return newRecord;
+    setActiveTab("COOLDOWN");
+  }
+
+  function handleCompleteCooldown(payload: {
+    sessionId?: string;
+    gameQuality: SessionQuality;
+    respectedPlan: boolean;
+    bbResult: number | null;
+    durationMinutes: number;
+    notes: string;
+  }) {
+    if (pendingCooldown) {
+      const hands = pendingCooldown.hands;
+      const resolvedBbWon = payload.bbResult !== null ? payload.bbResult : pendingCooldown.bbWon;
+      const resolvedBb100 =
+        resolvedBbWon !== null && hands > 0
+          ? Number(((resolvedBbWon / hands) * 100).toFixed(1))
+          : pendingCooldown.bb100;
+
+      const savedRecord: SavedSessionRecord = {
+        ...pendingCooldown,
+        bbWon: resolvedBbWon,
+        bb100: resolvedBb100,
+        gameQuality: payload.gameQuality,
+        respectedPlan: payload.respectedPlan,
+        notes: payload.notes.trim() || undefined,
+      };
+
+      const nextHistory = [savedRecord, ...sessionHistory];
+      setSessionHistory(nextHistory);
+      persistSessionHistory(nextHistory);
+      setPendingCooldown(null);
+      persistPendingCooldown(null);
+    }
+  }
+
+  function handleDiscardPendingCooldown() {
+    setPendingCooldown(null);
+    persistPendingCooldown(null);
   }
 
   function handleAddManualHistoryRecord(record: SavedSessionRecord) {
@@ -738,14 +786,22 @@ export default function HomePage() {
 
               <button
                 onClick={() => selectTab("COOLDOWN")}
-                className={`w-full px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-2.5 ${
+                className={`w-full px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between gap-2 ${
                   activeTab === "COOLDOWN"
                     ? "bg-slate-800 text-white font-semibold"
                     : "text-slate-400 hover:text-white hover:bg-slate-900"
                 }`}
               >
-                <Coffee className="w-4 h-4 text-indigo-400 shrink-0" />
-                <span>Cool-down</span>
+                <span className="flex items-center gap-2.5">
+                  <Coffee className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span>Cool-down</span>
+                </span>
+                {pendingCooldown && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-[10px] font-semibold flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" />
+                    Pendiente
+                  </span>
+                )}
               </button>
             </div>
 
@@ -903,12 +959,14 @@ export default function HomePage() {
               liveSession={liveSession}
               liveMetrics={liveMetrics}
               sessionHistory={sessionHistory}
+              pendingCooldown={pendingCooldown}
               onToggleTimer={handleToggleSessionTimer}
+              onFinishSession={handleFinishSessionToCooldown}
+              onGoToCooldown={() => setActiveTab("COOLDOWN")}
               onResetSession={handleResetSession}
-              onSetTableSpeed={handleSetTableSpeed}
-              onSetHandsPerTableHour={handleSetHandsPerTableHour}
+              onSetCurrentTables={handleSetCurrentTables}
+              onUseAutoPt4Tables={handleUseAutoPt4Tables}
               onAdjustManualHands={handleAdjustManualHands}
-              onSaveSession={handleSaveCurrentSession}
               onAddManualSession={handleAddManualHistoryRecord}
               onDeleteSession={handleDeleteHistoryRecord}
               onManualRefreshPt4={() => {
@@ -919,7 +977,18 @@ export default function HomePage() {
           )}
 
           {activeTab === "COOLDOWN" && (
-            <SessionCooldown latestTrackedSession={sessionHistory[0] || null} />
+            <SessionCooldown
+              pendingSession={pendingCooldown}
+              hasActiveLiveSession={
+                liveSession.isRunning ||
+                liveMetrics.elapsedSeconds > 0 ||
+                liveMetrics.totalHands > 0
+              }
+              onCompleteCooldown={handleCompleteCooldown}
+              onDiscardPending={handleDiscardPendingCooldown}
+              onFinishLiveSessionNow={handleFinishSessionToCooldown}
+              onGoToSession={() => setActiveTab("WARMUP")}
+            />
           )}
 
           {activeTab === "HAND_ANALYSIS" && <HandAnalysisLab />}

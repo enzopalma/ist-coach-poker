@@ -1,6 +1,5 @@
 import { Pt4DatabaseSummary } from "@/data/pt4Analytics";
 
-export type TableSpeedMode = "REGULAR" | "ZOOM";
 export type SessionQuality = "A_GAME" | "B_GAME" | "C_GAME";
 
 export interface Pt4AnchorSnapshot {
@@ -18,16 +17,19 @@ export interface ActiveSessionState {
   startedAtIso: string | null;
   accumulatedSeconds: number;
   segmentStartedAtMs: number | null;
-  tableSpeed: TableSpeedMode;
-  handsPerTableHour: number;
+  // Tracking de mesas abiertas ponderado por tiempo (mesas * segundos)
+  currentTables: number;
+  tableSecondsAccumulated: number;
+  trackedTableSeconds: number;
+  tableSegmentStartedAtMs: number | null;
+  tableTimeBreakdown: Record<string, number>;
+  manualTableOverride: boolean;
+  // Tracking real de manos y resultado desde PT4
   pt4Hands: number;
   manualHandsOffset: number;
   pt4BbWon: number;
   pt4EvBbWon: number;
   pt4NetWonUsd: number;
-  pt4TableSamplesSum: number;
-  pt4TableSamplesCount: number;
-  lastSampledSyncAt: string | null;
   lastPt4Anchor: Pt4AnchorSnapshot | null;
 }
 
@@ -39,10 +41,7 @@ export interface SavedSessionRecord {
   hands: number;
   handsPerHour: number;
   avgTables: number;
-  paceAvgTables: number;
-  pt4AvgTables: number | null;
-  tableSpeed: TableSpeedMode;
-  handsPerTableHour: number;
+  tableTimeBreakdown?: Record<string, number>;
   bbWon: number | null;
   evBbWon: number | null;
   bb100: number | null;
@@ -50,15 +49,40 @@ export interface SavedSessionRecord {
   netWonUsd: number | null;
   source: "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "MANUAL";
   gameQuality?: SessionQuality;
+  respectedPlan?: boolean;
   notes?: string;
+}
+
+export interface PendingCooldownSession {
+  id: string;
+  startedAtIso: string;
+  endedAtIso: string;
+  durationSeconds: number;
+  hands: number;
+  handsPerHour: number;
+  avgTables: number;
+  tableTimeBreakdown?: Record<string, number>;
+  bbWon: number | null;
+  evBbWon: number | null;
+  bb100: number | null;
+  evBb100: number | null;
+  netWonUsd: number | null;
+  source: "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "MANUAL";
+}
+
+export interface TableBreakdownEntry {
+  tables: number;
+  seconds: number;
 }
 
 export interface LiveSessionMetrics {
   elapsedSeconds: number;
   totalHands: number;
   handsPerHour: number;
-  paceAvgTables: number;
-  pt4AvgTables: number | null;
+  handsPerTableHour: number | null;
+  avgTables: number;
+  trackedTableSeconds: number;
+  tableBreakdown: TableBreakdownEntry[];
   isCalibrating: boolean;
   bb100: number | null;
   evBb100: number | null;
@@ -79,32 +103,27 @@ export interface DifferentialBucket {
   aGamePct: number | null;
 }
 
-export const ACTIVE_SESSION_STORAGE_KEY = "ist-coach-live-session-v2";
+export const ACTIVE_SESSION_STORAGE_KEY = "ist-coach-live-session-v3";
 export const SESSION_HISTORY_STORAGE_KEY = "ist-coach-session-history-v1";
+export const PENDING_COOLDOWN_STORAGE_KEY = "ist-coach-pending-cooldown-v1";
 
-export function getDefaultHandsPerTableHour(speed: TableSpeedMode): number {
-  return speed === "ZOOM" ? 240 : 80;
-}
-
-export function createInitialSessionState(
-  tableSpeed: TableSpeedMode = "REGULAR",
-  handsPerTableHour?: number
-): ActiveSessionState {
+export function createInitialSessionState(initialTables = 0): ActiveSessionState {
   return {
     isRunning: false,
     startedAtIso: null,
     accumulatedSeconds: 0,
     segmentStartedAtMs: null,
-    tableSpeed,
-    handsPerTableHour: handsPerTableHour ?? getDefaultHandsPerTableHour(tableSpeed),
+    currentTables: initialTables,
+    tableSecondsAccumulated: 0,
+    trackedTableSeconds: 0,
+    tableSegmentStartedAtMs: null,
+    tableTimeBreakdown: {},
+    manualTableOverride: false,
     pt4Hands: 0,
     manualHandsOffset: 0,
     pt4BbWon: 0,
     pt4EvBbWon: 0,
     pt4NetWonUsd: 0,
-    pt4TableSamplesSum: 0,
-    pt4TableSamplesCount: 0,
-    lastSampledSyncAt: null,
     lastPt4Anchor: null,
   };
 }
@@ -145,6 +164,44 @@ export function getElapsedSeconds(session: ActiveSessionState, nowMs: number): n
   return Math.max(0, Math.floor(session.accumulatedSeconds) + activeDelta);
 }
 
+/**
+ * Consolida el tramo actual de mesas abiertas (mesas * segundos) dentro del estado
+ * antes de pausar, cambiar de cantidad de mesas o guardar la sesión.
+ */
+export function flushTableSegment(
+  session: ActiveSessionState,
+  nowMs: number,
+  keepRunningSegment: boolean
+): ActiveSessionState {
+  if (!session.isRunning || session.tableSegmentStartedAtMs === null) {
+    return {
+      ...session,
+      tableSegmentStartedAtMs: keepRunningSegment ? nowMs : null,
+    };
+  }
+
+  const segSecs = Math.max(0, (nowMs - session.tableSegmentStartedAtMs) / 1000);
+  if (session.currentTables > 0 && segSecs > 0) {
+    const key = String(session.currentTables);
+    const prevBreakdown = session.tableTimeBreakdown || {};
+    return {
+      ...session,
+      tableSecondsAccumulated: session.tableSecondsAccumulated + session.currentTables * segSecs,
+      trackedTableSeconds: session.trackedTableSeconds + segSecs,
+      tableTimeBreakdown: {
+        ...prevBreakdown,
+        [key]: (prevBreakdown[key] || 0) + segSecs,
+      },
+      tableSegmentStartedAtMs: keepRunningSegment ? nowMs : null,
+    };
+  }
+
+  return {
+    ...session,
+    tableSegmentStartedAtMs: keepRunningSegment ? nowMs : null,
+  };
+}
+
 export function computeLiveSessionMetrics(
   session: ActiveSessionState,
   nowMs: number
@@ -157,14 +214,39 @@ export function computeLiveSessionMetrics(
       ? Math.round(totalHands / (elapsedSeconds / 3600))
       : 0;
 
-  const ratePerTable = Math.max(10, session.handsPerTableHour || getDefaultHandsPerTableHour(session.tableSpeed));
-  const paceAvgTables =
-    handsPerHour > 0 ? Number((handsPerHour / ratePerTable).toFixed(1)) : 0;
+  // Integración en vivo de mesas * tiempo (ponderado por segundos/minutos exactos)
+  const activeSegSecs =
+    session.isRunning && session.tableSegmentStartedAtMs !== null
+      ? Math.max(0, (nowMs - session.tableSegmentStartedAtMs) / 1000)
+      : 0;
 
-  const pt4AvgTables =
-    session.pt4TableSamplesCount > 0
-      ? Number((session.pt4TableSamplesSum / session.pt4TableSamplesCount).toFixed(1))
-      : null;
+  const liveTableSecs =
+    session.tableSecondsAccumulated +
+    (session.currentTables > 0 ? session.currentTables * activeSegSecs : 0);
+  const liveTrackedSecs =
+    session.trackedTableSeconds + (session.currentTables > 0 ? activeSegSecs : 0);
+
+  const avgTables =
+    liveTrackedSecs > 0
+      ? Number((liveTableSecs / liveTrackedSecs).toFixed(1))
+      : session.currentTables > 0
+      ? Number(session.currentTables.toFixed(1))
+      : 0;
+
+  // Desglose por cantidad de mesas (ej: 4 mesas -> 30m, 5 mesas -> 30m)
+  const mergedBreakdown: Record<string, number> = { ...(session.tableTimeBreakdown || {}) };
+  if (session.currentTables > 0 && activeSegSecs > 0) {
+    const k = String(session.currentTables);
+    mergedBreakdown[k] = (mergedBreakdown[k] || 0) + activeSegSecs;
+  }
+
+  const tableBreakdown: TableBreakdownEntry[] = Object.entries(mergedBreakdown)
+    .map(([k, secs]) => ({ tables: Number(k), seconds: Math.round(secs) }))
+    .filter((entry) => entry.tables > 0 && entry.seconds >= 1)
+    .sort((a, b) => a.tables - b.tables);
+
+  const handsPerTableHour =
+    handsPerHour > 0 && avgTables > 0 ? Math.round(handsPerHour / avgTables) : null;
 
   const isCalibrating = totalHands > 0 && elapsedSeconds > 0 && elapsedSeconds < 120;
 
@@ -182,8 +264,10 @@ export function computeLiveSessionMetrics(
     elapsedSeconds,
     totalHands,
     handsPerHour,
-    paceAvgTables,
-    pt4AvgTables,
+    handsPerTableHour,
+    avgTables,
+    trackedTableSeconds: Math.round(liveTrackedSecs),
+    tableBreakdown,
     isCalibrating,
     bb100,
     evBb100,
@@ -212,8 +296,8 @@ export function formatDurationShort(secs: number): string {
   const h = Math.floor(safe / 3600);
   const m = Math.floor((safe % 3600) / 60);
   if (h > 0) return `${h}h ${m.toString().padStart(2, "0")}m`;
-  if (m > 0) return `${m} min`;
-  return `${safe} seg`;
+  if (m > 0) return `${m}m`;
+  return `${safe}s`;
 }
 
 export function loadActiveSession(): ActiveSessionState {
@@ -221,16 +305,22 @@ export function loadActiveSession(): ActiveSessionState {
     const raw = localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
     if (!raw) return createInitialSessionState();
     const parsed = JSON.parse(raw) as Partial<ActiveSessionState>;
-    const speed: TableSpeedMode = parsed.tableSpeed === "ZOOM" ? "ZOOM" : "REGULAR";
-    const base = createInitialSessionState(speed, parsed.handsPerTableHour);
+    const base = createInitialSessionState();
     return {
       ...base,
       ...parsed,
-      tableSpeed: speed,
-      handsPerTableHour:
-        typeof parsed.handsPerTableHour === "number" && parsed.handsPerTableHour >= 10
-          ? parsed.handsPerTableHour
-          : getDefaultHandsPerTableHour(speed),
+      currentTables:
+        typeof parsed.currentTables === "number" && parsed.currentTables >= 0
+          ? parsed.currentTables
+          : 0,
+      tableSecondsAccumulated:
+        typeof parsed.tableSecondsAccumulated === "number" ? parsed.tableSecondsAccumulated : 0,
+      trackedTableSeconds:
+        typeof parsed.trackedTableSeconds === "number" ? parsed.trackedTableSeconds : 0,
+      tableTimeBreakdown:
+        parsed.tableTimeBreakdown && typeof parsed.tableTimeBreakdown === "object"
+          ? parsed.tableTimeBreakdown
+          : {},
     };
   } catch {
     return createInitialSessionState();
@@ -264,6 +354,29 @@ export function persistSessionHistory(records: SavedSessionRecord[]): void {
   }
 }
 
+export function loadPendingCooldown(): PendingCooldownSession | null {
+  try {
+    const raw = localStorage.getItem(PENDING_COOLDOWN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingCooldownSession;
+    return parsed && typeof parsed.id === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function persistPendingCooldown(pending: PendingCooldownSession | null): void {
+  try {
+    if (pending) {
+      localStorage.setItem(PENDING_COOLDOWN_STORAGE_KEY, JSON.stringify(pending));
+    } else {
+      localStorage.removeItem(PENDING_COOLDOWN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignorar errores de cuota
+  }
+}
+
 export function computeDifferentialBuckets(
   records: SavedSessionRecord[],
   mode: "TABLES" | "HANDS"
@@ -271,16 +384,48 @@ export function computeDifferentialBuckets(
   const specs =
     mode === "TABLES"
       ? [
-          { id: "t-low", label: "1 – 3 mesas", match: (r: SavedSessionRecord) => r.avgTables > 0 && r.avgTables < 3.5 },
-          { id: "t-mid", label: "4 – 5 mesas", match: (r: SavedSessionRecord) => r.avgTables >= 3.5 && r.avgTables < 5.5 },
-          { id: "t-high", label: "6 – 7 mesas", match: (r: SavedSessionRecord) => r.avgTables >= 5.5 && r.avgTables < 7.5 },
-          { id: "t-ultra", label: "8+ mesas", match: (r: SavedSessionRecord) => r.avgTables >= 7.5 },
+          {
+            id: "t-low",
+            label: "1 – 3 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables > 0 && r.avgTables < 3.5,
+          },
+          {
+            id: "t-mid",
+            label: "4 – 5 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 3.5 && r.avgTables < 5.5,
+          },
+          {
+            id: "t-high",
+            label: "6 – 7 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 5.5 && r.avgTables < 7.5,
+          },
+          {
+            id: "t-ultra",
+            label: "8+ mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 7.5,
+          },
         ]
       : [
-          { id: "h-short", label: "< 250 manos", match: (r: SavedSessionRecord) => r.hands < 250 },
-          { id: "h-mid", label: "250 – 500 manos", match: (r: SavedSessionRecord) => r.hands >= 250 && r.hands < 500 },
-          { id: "h-long", label: "500 – 900 manos", match: (r: SavedSessionRecord) => r.hands >= 500 && r.hands < 900 },
-          { id: "h-marathon", label: "900+ manos", match: (r: SavedSessionRecord) => r.hands >= 900 },
+          {
+            id: "h-short",
+            label: "< 250 manos",
+            match: (r: SavedSessionRecord) => r.hands < 250,
+          },
+          {
+            id: "h-mid",
+            label: "250 – 500 manos",
+            match: (r: SavedSessionRecord) => r.hands >= 250 && r.hands < 500,
+          },
+          {
+            id: "h-long",
+            label: "500 – 900 manos",
+            match: (r: SavedSessionRecord) => r.hands >= 500 && r.hands < 900,
+          },
+          {
+            id: "h-marathon",
+            label: "900+ manos",
+            match: (r: SavedSessionRecord) => r.hands >= 900,
+          },
         ];
 
   const buckets: DifferentialBucket[] = [];

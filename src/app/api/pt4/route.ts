@@ -598,7 +598,7 @@ async function handlePt4Request(params: {
          FROM cash_hand_player_statistics s
          JOIN cash_hand_summary h ON h.id_hand = s.id_hand
          WHERE s.id_player = $1
-           AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '4 minutes')) AS recent_tables;
+           AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '3 minutes')) AS recent_tables;
       `,
       [targetPlayerId]
     );

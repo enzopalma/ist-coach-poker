@@ -17,21 +17,21 @@ import {
   Zap,
   Database,
   Flame,
-  Save,
+  Square,
+  Coffee,
   RefreshCw,
   BarChart2,
   History,
   TrendingUp,
-  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 import { Pt4DatabaseSummary } from "@/data/pt4Analytics";
 import {
   ActiveSessionState,
   LiveSessionMetrics,
+  PendingCooldownSession,
   SavedSessionRecord,
   SessionQuality,
-  TableSpeedMode,
   computeDifferentialBuckets,
   formatClock,
   formatDurationShort,
@@ -90,16 +90,14 @@ interface WarmupRoutineProps {
   liveSession: ActiveSessionState;
   liveMetrics: LiveSessionMetrics;
   sessionHistory: SavedSessionRecord[];
+  pendingCooldown: PendingCooldownSession | null;
   onToggleTimer: () => void;
+  onFinishSession: () => void;
+  onGoToCooldown: () => void;
   onResetSession: () => void;
-  onSetTableSpeed: (speed: TableSpeedMode) => void;
-  onSetHandsPerTableHour: (rate: number) => void;
+  onSetCurrentTables: (tables: number) => void;
+  onUseAutoPt4Tables: () => void;
   onAdjustManualHands: (delta: number) => void;
-  onSaveSession: (options: {
-    bbWonOverride?: number | null;
-    gameQuality?: SessionQuality;
-    notes?: string;
-  }) => SavedSessionRecord;
   onAddManualSession: (record: SavedSessionRecord) => void;
   onDeleteSession: (id: string) => void;
   onManualRefreshPt4?: () => void;
@@ -112,12 +110,14 @@ export default function WarmupRoutine({
   liveSession,
   liveMetrics,
   sessionHistory,
+  pendingCooldown,
   onToggleTimer,
+  onFinishSession,
+  onGoToCooldown,
   onResetSession,
-  onSetTableSpeed,
-  onSetHandsPerTableHour,
+  onSetCurrentTables,
+  onUseAutoPt4Tables,
   onAdjustManualHands,
-  onSaveSession,
   onAddManualSession,
   onDeleteSession,
   onManualRefreshPt4,
@@ -129,15 +129,7 @@ export default function WarmupRoutine({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
 
-  // Controles de guardado de sesión actual
-  const [isSaveDrawerOpen, setIsSaveDrawerOpen] = useState(false);
-  const [saveBbInput, setSaveBbInput] = useState<string>("");
-  const [saveQuality, setSaveQuality] = useState<SessionQuality>("A_GAME");
-  const [saveNotes, setSaveNotes] = useState<string>("");
-  const [justSavedToast, setJustSavedToast] = useState(false);
-
-  // Calibración de velocidad / ajuste manual
-  const [showCalibration, setShowCalibration] = useState(false);
+  // Ajuste manual opcional de manos
   const [showManualAdjust, setShowManualAdjust] = useState(false);
 
   // Panel de Diferencial e Historial
@@ -146,6 +138,7 @@ export default function WarmupRoutine({
   const [showManualLogForm, setShowManualLogForm] = useState(false);
   const [manualMinutes, setManualMinutes] = useState<string>("60");
   const [manualHands, setManualHands] = useState<string>("320");
+  const [manualAvgTables, setManualAvgTables] = useState<string>("4.5");
   const [manualBb, setManualBb] = useState<string>("");
   const [manualQuality, setManualQuality] = useState<SessionQuality>("A_GAME");
 
@@ -230,42 +223,16 @@ export default function WarmupRoutine({
     }
   }
 
-  function openSaveDrawer() {
-    if (liveSession.pt4Hands > 0) {
-      setSaveBbInput(liveSession.pt4BbWon.toFixed(1));
-    } else {
-      setSaveBbInput("");
-    }
-    setSaveQuality("A_GAME");
-    setSaveNotes("");
-    setIsSaveDrawerOpen(true);
-  }
-
-  function confirmSaveSession(e: React.FormEvent) {
-    e.preventDefault();
-    const parsedBb =
-      saveBbInput.trim() === "" ? null : Number(saveBbInput.replace(",", "."));
-    const validBb = parsedBb !== null && !Number.isNaN(parsedBb) ? parsedBb : null;
-
-    onSaveSession({
-      bbWonOverride: validBb,
-      gameQuality: saveQuality,
-      notes: saveNotes,
-    });
-
-    setIsSaveDrawerOpen(false);
-    setJustSavedToast(true);
-    setTimeout(() => setJustSavedToast(false), 3000);
-  }
-
   function handleSubmitManualLog(e: React.FormEvent) {
     e.preventDefault();
     const mins = Math.max(5, Number(manualMinutes) || 0);
     const hands = Math.max(1, Number(manualHands) || 0);
+    const avgTables = Math.max(
+      0.5,
+      Number(manualAvgTables.replace(",", ".")) || 1
+    );
     const durationSeconds = mins * 60;
     const handsPerHour = Math.round(hands / (durationSeconds / 3600));
-    const rate = liveSession.handsPerTableHour || 80;
-    const paceAvgTables = Number((handsPerHour / rate).toFixed(1));
     const parsedBb = manualBb.trim() === "" ? null : Number(manualBb.replace(",", "."));
     const validBb = parsedBb !== null && !Number.isNaN(parsedBb) ? parsedBb : null;
     const now = Date.now();
@@ -277,11 +244,7 @@ export default function WarmupRoutine({
       durationSeconds,
       hands,
       handsPerHour,
-      avgTables: paceAvgTables,
-      paceAvgTables,
-      pt4AvgTables: null,
-      tableSpeed: liveSession.tableSpeed,
-      handsPerTableHour: rate,
+      avgTables: Number(avgTables.toFixed(1)),
       bbWon: validBb,
       evBbWon: null,
       bb100: validBb !== null ? Number(((validBb / hands) * 100).toFixed(1)) : null,
@@ -346,10 +309,7 @@ export default function WarmupRoutine({
       ? liveMetrics.handsPerHour - historicalBaseline.avgHandsPerHour
       : null;
 
-  const tablesDeltaVsHist =
-    historicalBaseline && liveMetrics.paceAvgTables > 0 && !liveMetrics.isCalibrating
-      ? Number((liveMetrics.paceAvgTables - historicalBaseline.avgTables).toFixed(1))
-      : null;
+  const isReadingPt4TablesAuto = pt4Connected && !liveSession.manualTableOverride;
 
   return (
     <div className="w-full space-y-6">
@@ -388,11 +348,6 @@ export default function WarmupRoutine({
                     ? "En pausa"
                     : "Listo"}
                 </span>
-                {justSavedToast && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                    ✓ Sesión guardada
-                  </span>
-                )}
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -421,7 +376,7 @@ export default function WarmupRoutine({
                   <button
                     onClick={onManualRefreshPt4}
                     disabled={isRefreshingPt4}
-                    title="Actualizar manos de PT4 ahora"
+                    title="Actualizar manos y mesas de PT4 ahora"
                     className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white transition-colors disabled:opacity-50"
                   >
                     <RefreshCw
@@ -456,10 +411,10 @@ export default function WarmupRoutine({
                 </div>
                 <span className="text-[11px] text-slate-400 mt-1">
                   {startedLabel
-                    ? `Iniciada a las ${startedLabel} · se mantiene activa al cambiar de pestaña`
+                    ? `Iniciada a las ${startedLabel} · sigue corriendo si cambias de pestaña`
                     : pt4Connected
-                    ? "Al iniciar, cuenta tus manos reales de PT4 automáticamente"
-                    : "Inicia el reloj para medir tu ritmo y promedio de mesas"}
+                    ? "Al iniciar, trackea tus manos y mesas abiertas desde PT4"
+                    : "Inicia el reloj para trackear tu ritmo y promedio de mesas"}
                 </span>
               </div>
 
@@ -487,22 +442,19 @@ export default function WarmupRoutine({
 
                 {canSaveOrReset && (
                   <button
-                    onClick={openSaveDrawer}
-                    className="px-3 py-2 rounded-xl bg-indigo-600/90 hover:bg-indigo-500 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors"
-                    title="Guardar esta sesión para analizar tu diferencial"
+                    onClick={onFinishSession}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+                    title="Terminar sesión y habilitar Cool-down vinculado"
                   >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Guardar</span>
+                    <Square className="w-3 h-3 fill-current" />
+                    <span>Terminar Sesión</span>
                   </button>
                 )}
 
                 {canSaveOrReset && (
                   <button
-                    onClick={() => {
-                      setIsSaveDrawerOpen(false);
-                      onResetSession();
-                    }}
-                    title="Reiniciar reloj y manos de sesión"
+                    onClick={onResetSession}
+                    title="Descartar y reiniciar reloj sin ir a Cool-down"
                     className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700/80 transition-colors"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
@@ -511,98 +463,28 @@ export default function WarmupRoutine({
               </div>
             </div>
 
-            {/* Formulario inline compacto para Guardar Sesión */}
-            {isSaveDrawerOpen && (
-              <form
-                onSubmit={confirmSaveSession}
-                className="bg-slate-950 border border-indigo-500/40 rounded-xl p-3.5 space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-indigo-300 flex items-center gap-1.5">
-                    <Save className="w-3.5 h-3.5" />
-                    Guardar sesión ({formatDurationShort(liveMetrics.elapsedSeconds)} ·{" "}
-                    {liveMetrics.totalHands} manos · {liveMetrics.paceAvgTables || "—"} mesas prom.)
+            {/* Aviso si hay una sesión terminada pendiente de completar su Cool-down */}
+            {pendingCooldown && (
+              <div className="bg-indigo-500/10 border border-indigo-500/35 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-indigo-200">
+                  <Coffee className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span>
+                    Tienes una sesión terminada ({formatDurationShort(pendingCooldown.durationSeconds)} ·{" "}
+                    {pendingCooldown.hands} manos · {pendingCooldown.avgTables} mesas) pendiente de{" "}
+                    <strong className="text-white">Cool-down</strong>.
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setIsSaveDrawerOpen(false)}
-                    className="text-slate-500 hover:text-white p-0.5"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-1">
-                      Resultado en BBs {liveSession.pt4Hands > 0 ? "(auto PT4)" : "(opcional)"}
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={saveBbInput}
-                      onChange={(e) => setSaveBbInput(e.target.value)}
-                      placeholder="Ej: +45 o -30"
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-1">Nivel de juego</label>
-                    <div className="grid grid-cols-3 gap-1">
-                      {(["A_GAME", "B_GAME", "C_GAME"] as SessionQuality[]).map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          onClick={() => setSaveQuality(q)}
-                          className={`py-1.5 rounded-lg text-[10px] font-semibold border transition-colors ${
-                            saveQuality === q
-                              ? q === "A_GAME"
-                                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
-                                : q === "B_GAME"
-                                ? "bg-amber-500/20 text-amber-300 border-amber-500/50"
-                                : "bg-rose-500/20 text-rose-300 border-rose-500/50"
-                              : "bg-slate-900 text-slate-400 border-slate-800 hover:text-white"
-                          }`}
-                        >
-                          {q.replace("_GAME", "")}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-1">Nota breve</label>
-                    <input
-                      type="text"
-                      value={saveNotes}
-                      onChange={(e) => setSaveNotes(e.target.value)}
-                      placeholder="Ej: 4 mesas foco total"
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsSaveDrawerOpen(false)}
-                    className="px-3 py-1.5 rounded-lg text-xs text-slate-400 hover:text-white"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Confirmar y Guardar</span>
-                  </button>
-                </div>
-              </form>
+                <button
+                  type="button"
+                  onClick={onGoToCooldown}
+                  className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition-colors shrink-0"
+                >
+                  Completar Cool-down
+                </button>
+              </div>
             )}
 
-            {/* 3 Métricas Reales en Vivo: Manos, Manos/Hora, Mesas Promedio */}
+            {/* 3 Métricas Reales en Vivo: Manos, Manos/Hora, Mesas Promedio (ponderado por minutos) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {/* 1. Manos de Sesión */}
               <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3.5 flex flex-col justify-between space-y-1.5">
@@ -670,7 +552,14 @@ export default function WarmupRoutine({
                 </div>
 
                 <div className="text-[10px] text-slate-400 flex items-center justify-between">
-                  {hphDeltaVsHist !== null ? (
+                  {liveMetrics.handsPerTableHour !== null ? (
+                    <>
+                      <span>Por mesa:</span>
+                      <span className="font-mono text-slate-200">
+                        ~{liveMetrics.handsPerTableHour} h/h
+                      </span>
+                    </>
+                  ) : hphDeltaVsHist !== null ? (
                     <>
                       <span>vs tu media:</span>
                       <span
@@ -694,48 +583,45 @@ export default function WarmupRoutine({
                 </div>
               </div>
 
-              {/* 3. Mesas en Promedio */}
+              {/* 3. Mesas en Promedio (ponderado por minutos con cada cantidad abierta) */}
               <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3.5 flex flex-col justify-between space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
                   <span className="flex items-center gap-1 font-medium">
                     <Layers className="w-3 h-3 text-indigo-400" />
                     Mesas Promedio
                   </span>
-                  <span className="text-[10px] text-slate-500">
-                    {liveSession.handsPerTableHour}/m
+                  <span
+                    className={`text-[10px] font-mono ${
+                      liveSession.currentTables > 0 ? "text-sky-300" : "text-slate-500"
+                    }`}
+                  >
+                    Ahora: {liveSession.currentTables}
                   </span>
                 </div>
 
                 <div className="flex items-baseline gap-1.5">
                   <span className="text-2xl sm:text-3xl font-black font-mono text-indigo-300 tabular-nums">
-                    {liveMetrics.paceAvgTables > 0
-                      ? liveMetrics.paceAvgTables.toFixed(1)
-                      : "—"}
+                    {liveMetrics.avgTables > 0 ? liveMetrics.avgTables.toFixed(1) : "—"}
                   </span>
                   <span className="text-[11px] text-slate-400">mesas</span>
                 </div>
 
-                <div className="text-[10px] text-slate-400 flex items-center justify-between gap-1">
-                  {pt4Connected &&
-                  ((dbSummary?.activeTablesLive ?? 0) > 0 || liveMetrics.pt4AvgTables !== null) ? (
-                    <>
-                      <span>PT4 activas:</span>
-                      <span className="font-mono text-sky-300">
-                        {dbSummary?.activeTablesLive ?? 0}
-                        {liveMetrics.pt4AvgTables !== null
-                          ? ` (prom ${liveMetrics.pt4AvgTables.toFixed(1)})`
-                          : ""}
-                      </span>
-                    </>
-                  ) : tablesDeltaVsHist !== null ? (
-                    <>
-                      <span>vs tu media:</span>
-                      <span className="font-mono text-indigo-300">
-                        {tablesDeltaVsHist >= 0 ? `+${tablesDeltaVsHist}` : tablesDeltaVsHist} mesas
-                      </span>
-                    </>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {liveMetrics.tableBreakdown.length > 0 ? (
+                    <span
+                      className="font-mono text-slate-300"
+                      title={liveMetrics.tableBreakdown
+                        .map((e) => `${e.tables} mesas: ${formatDurationShort(e.seconds)}`)
+                        .join(" · ")}
+                    >
+                      {liveMetrics.tableBreakdown
+                        .map((e) => `${e.tables}m (${formatDurationShort(e.seconds)})`)
+                        .join(" · ")}
+                    </span>
+                  ) : isReadingPt4TablesAuto ? (
+                    <span>Leyendo mesas abiertas PT4</span>
                   ) : (
-                    <span>Según ritmo de manos</span>
+                    <span>Promedio ponderado por tiempo</span>
                   )}
                 </div>
               </div>
@@ -772,67 +658,58 @@ export default function WarmupRoutine({
               </div>
             )}
 
-            {/* Barra inferior de formato y calibración */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/70 text-[11px]">
+            {/* Barra inferior: Mesas abiertas en este momento (Auto PT4 o ajuste rápido) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70 text-[11px]">
               <div className="flex items-center gap-2">
-                <span className="text-slate-400">Formato:</span>
-                <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+                <span className="text-slate-400">Mesas abiertas ahora:</span>
+                <div className="flex items-center gap-1 bg-slate-950 px-1.5 py-0.5 rounded-lg border border-slate-800">
                   <button
                     type="button"
-                    onClick={() => onSetTableSpeed("REGULAR")}
-                    className={`px-2.5 py-1 rounded-md text-[11px] transition-colors ${
-                      liveSession.tableSpeed === "REGULAR"
-                        ? "bg-slate-800 text-white font-semibold"
-                        : "text-slate-400 hover:text-white"
-                    }`}
+                    onClick={() => onSetCurrentTables(liveSession.currentTables - 1)}
+                    className="w-5 h-5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white font-bold flex items-center justify-center transition-colors"
+                    title="Restar 1 mesa abierta"
                   >
-                    Regular
+                    -
                   </button>
+                  <span className="w-6 text-center font-mono font-bold text-white">
+                    {liveSession.currentTables}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => onSetTableSpeed("ZOOM")}
-                    className={`px-2.5 py-1 rounded-md text-[11px] transition-colors ${
-                      liveSession.tableSpeed === "ZOOM"
-                        ? "bg-slate-800 text-white font-semibold"
-                        : "text-slate-400 hover:text-white"
-                    }`}
+                    onClick={() => onSetCurrentTables(liveSession.currentTables + 1)}
+                    className="w-5 h-5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white font-bold flex items-center justify-center transition-colors"
+                    title="Sumar 1 mesa abierta"
                   >
-                    Fast-Fold
+                    +
                   </button>
                 </div>
+
+                {isReadingPt4TablesAuto ? (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-medium">
+                    Auto PT4
+                  </span>
+                ) : pt4Connected ? (
+                  <button
+                    type="button"
+                    onClick={onUseAutoPt4Tables}
+                    className="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] font-medium transition-colors"
+                    title="Volver a leer mesas automáticamente desde PT4"
+                  >
+                    Manual · Volver a Auto PT4
+                  </button>
+                ) : (
+                  <span className="text-[10px] text-slate-500">
+                    Ajusta cuando abras o cierres mesas
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCalibration((v) => !v)}
-                  className="text-slate-400 hover:text-slate-200 flex items-center gap-1 transition-colors"
-                >
-                  <SlidersHorizontal className="w-3 h-3" />
-                  <span>Base: {liveSession.handsPerTableHour} h/h por mesa</span>
-                </button>
-              </div>
+              {liveMetrics.trackedTableSeconds > 0 && (
+                <span className="text-[10px] text-slate-500 font-mono">
+                  Tiempo con mesas: {formatDurationShort(liveMetrics.trackedTableSeconds)}
+                </span>
+              )}
             </div>
-
-            {showCalibration && (
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="text-[11px] text-slate-400 max-w-sm">
-                  Ajusta cuántas manos/hora reparte <strong className="text-slate-200">1 mesa</strong> en tu sala para afinar el cálculo de mesas promedio.
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={30}
-                    max={400}
-                    step={5}
-                    value={liveSession.handsPerTableHour}
-                    onChange={(e) => onSetHandsPerTableHour(Number(e.target.value) || 80)}
-                    className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white text-center focus:outline-none focus:border-indigo-500"
-                  />
-                  <span className="text-[11px] text-slate-400">h/h/mesa</span>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Card de Diferencial por Cantidad de Manos y Mesas + Historial */}
@@ -914,7 +791,7 @@ export default function WarmupRoutine({
                     onSubmit={handleSubmitManualLog}
                     className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5"
                   >
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                       <div>
                         <label className="text-[10px] text-slate-400 block mb-1">Duración (min)</label>
                         <input
@@ -926,12 +803,25 @@ export default function WarmupRoutine({
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] text-slate-400 block mb-1">Manos jugadas</label>
+                        <label className="text-[10px] text-slate-400 block mb-1">Manos</label>
                         <input
                           type="number"
                           min={1}
                           value={manualHands}
                           onChange={(e) => setManualHands(e.target.value)}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-1">Mesas prom.</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min={0.5}
+                          max={24}
+                          value={manualAvgTables}
+                          onChange={(e) => setManualAvgTables(e.target.value)}
+                          placeholder="4.5"
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-mono"
                         />
                       </div>
@@ -983,7 +873,7 @@ export default function WarmupRoutine({
                       Aún no hay sesiones guardadas para comparar
                     </p>
                     <p className="text-[11px] text-slate-400 max-w-md mx-auto leading-relaxed">
-                      Cuando termines tu sesión, presiona <strong className="text-indigo-300">Guardar</strong> en el reloj. Aquí verás tu rendimiento (BB/100 y EV BB/100) agrupado por mesas promedio y volumen de manos para detectar dónde juegas mejor.
+                      Al finalizar tu sesión, presiona <strong className="text-indigo-300">Terminar Sesión</strong> y completa tu <strong className="text-white">Cool-down</strong>. Aquí verás tu rendimiento (BB/100 y EV BB/100) agrupado por mesas promedio y volumen de manos para detectar dónde juegas mejor.
                     </p>
                   </div>
                 ) : (
@@ -1093,6 +983,13 @@ export default function WarmupRoutine({
                       hour: "2-digit",
                       minute: "2-digit",
                     });
+                    const breakdownText = rec.tableTimeBreakdown
+                      ? Object.entries(rec.tableTimeBreakdown)
+                          .sort((a, b) => Number(a[0]) - Number(b[0]))
+                          .map(([t, s]) => `${t}m: ${formatDurationShort(s)}`)
+                          .join(" · ")
+                      : null;
+
                     return (
                       <div
                         key={rec.id}
@@ -1123,13 +1020,12 @@ export default function WarmupRoutine({
                             {rec.hands.toLocaleString()} manos ·{" "}
                             <span className="text-amber-300">{rec.handsPerHour} h/hr</span> ·{" "}
                             <span className="text-indigo-300">{rec.avgTables} mesas prom.</span>
-                            {rec.pt4AvgTables !== null && (
-                              <span className="text-slate-500">
-                                {" "}
-                                (PT4: {rec.pt4AvgTables})
-                              </span>
-                            )}
                           </div>
+                          {breakdownText && (
+                            <div className="text-[10px] text-slate-500 font-mono">
+                              Detalle mesas: {breakdownText}
+                            </div>
+                          )}
                           {rec.notes && (
                             <p className="text-[11px] text-slate-400 italic">{rec.notes}</p>
                           )}
