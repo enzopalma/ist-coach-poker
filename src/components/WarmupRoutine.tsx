@@ -363,17 +363,48 @@ export default function WarmupRoutine({
               {/* Pill de conexión con PT4 */}
               <button
                 onClick={onOpenDbModal}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[11px] font-medium text-slate-300 transition-colors"
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                  dbSummary?.source === "POSTGRES_LIVE"
+                    ? "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                    : dbSummary?.source === "SUPABASE_CLOUD"
+                    ? "bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/40 text-sky-300"
+                    : "bg-slate-950 hover:bg-slate-800 border-slate-800 text-amber-300"
+                }`}
                 title="Ver detalles de conexión Poker Tracker"
               >
-                <Database className="w-3.5 h-3.5 text-indigo-400" />
+                <Database className="w-3.5 h-3.5" />
                 <span>
                   {dbSummary?.source === "POSTGRES_LIVE"
                     ? `PT4 Live: ${dbSummary.playerName}`
-                    : "PT4 Conectado"}
+                    : dbSummary?.source === "SUPABASE_CLOUD"
+                    ? `PT4 Cloud: ${dbSummary.playerName}`
+                    : "Demo (Conectar PT4)"}
                 </span>
               </button>
             </div>
+
+            {(dbSummary?.source === "POSTGRES_LIVE" || dbSummary?.source === "SUPABASE_CLOUD") && (
+              <div className="grid grid-cols-3 gap-2 text-center bg-slate-950/70 border border-slate-800/80 rounded-xl p-2.5">
+                <div>
+                  <span className="text-[10px] text-slate-400 block">Manos Hoy (PT4)</span>
+                  <span className="text-sm font-bold text-emerald-400 font-mono">
+                    {(dbSummary.handsToday ?? 0).toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 block">Última Hora (PT4)</span>
+                  <span className="text-sm font-bold text-white font-mono">
+                    {(dbSummary.handsLastHour ?? 0).toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 block">Mesas PT4 Activas</span>
+                  <span className="text-sm font-bold text-indigo-300 font-mono">
+                    {dbSummary.activeTablesLive ?? 0}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Grid de 2 Métricas Principales: Manos/Hora y Cantidad de Mesas */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

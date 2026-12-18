@@ -27,6 +27,9 @@ import {
 
 interface Pt4AnalyticsDashboardProps {
   dbSummary: Pt4DatabaseSummary;
+  baselineSummary?: Pt4DatabaseSummary;
+  sampleFilter?: SampleFilterState;
+  onSampleFilterChange?: (filter: SampleFilterState) => void;
   onOpenPreflopScenario: (scenarioId: string) => void;
   onOpenPostflopSpot: (spotId: string) => void;
   onOpenStudyRoom: () => void;
@@ -36,6 +39,9 @@ interface Pt4AnalyticsDashboardProps {
   lastLiveSyncTime?: string | null;
   onManualRefresh?: () => void;
   isRefreshing?: boolean;
+  liveError?: string | null;
+  cloudNeedsAuth?: boolean;
+  onUnlockCloud?: (token: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 interface KeySpotMetric {
@@ -60,6 +66,9 @@ interface KeySpotMetric {
 
 export default function Pt4AnalyticsDashboard({
   dbSummary,
+  baselineSummary: baselineSummaryProp,
+  sampleFilter: controlledFilter,
+  onSampleFilterChange,
   onOpenPreflopScenario,
   onOpenPostflopSpot,
   onOpenStudyRoom,
@@ -69,21 +78,52 @@ export default function Pt4AnalyticsDashboard({
   lastLiveSyncTime,
   onManualRefresh,
   isRefreshing = false,
+  liveError = null,
+  cloudNeedsAuth = false,
+  onUnlockCloud,
 }: Pt4AnalyticsDashboardProps) {
+  const [cloudTokenInput, setCloudTokenInput] = useState("");
+  const [cloudAuthError, setCloudAuthError] = useState<string | null>(null);
+  const [unlockingCloud, setUnlockingCloud] = useState(false);
+
+  async function submitCloudUnlock(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onUnlockCloud || !cloudTokenInput.trim()) return;
+    setUnlockingCloud(true);
+    setCloudAuthError(null);
+    const result = await onUnlockCloud(cloudTokenInput.trim());
+    setUnlockingCloud(false);
+    if (!result.ok) {
+      setCloudAuthError(result.error || "Clave incorrecta.");
+    } else {
+      setCloudTokenInput("");
+    }
+  }
   // Filtro de muestra (Hoy, Ayer, Últimos 7 dias, Últimos 30 dias, Este año, Desde - Hasta)
-  const [filterState, setFilterState] = useState<SampleFilterState>({
+  const [localFilterState, setLocalFilterState] = useState<SampleFilterState>({
     preset: "ALL_TIME",
   });
+  const filterState = controlledFilter || localFilterState;
+  const setFilterState = (next: SampleFilterState) => {
+    setLocalFilterState(next);
+    if (onSampleFilterChange) onSampleFilterChange(next);
+  };
+
+  const todayIso = new Date().toISOString().slice(0, 10);
   const [customFrom, setCustomFrom] = useState("2026-10-01");
-  const [customTo, setCustomTo] = useState("2026-11-16");
+  const [customTo, setCustomTo] = useState(todayIso);
   const [spotCategoryTab, setSpotCategoryTab] = useState<string>("ALL");
 
-  const baselineSummary = dbSummary;
+  const isLivePg =
+    dbSummary.source === "POSTGRES_LIVE" || dbSummary.source === "SUPABASE_CLOUD";
+  const isCloudSource = dbSummary.source === "SUPABASE_CLOUD";
+  const baselineSummary = baselineSummaryProp || dbSummary;
 
-  // Obtenemos la muestra filtrada dinámicamente
+  // En modo POSTGRES_LIVE o SUPABASE_CLOUD usamos SIEMPRE los datos reales.
+  // Solo en DEMO/CSV aplicamos el filtro simulado.
   const currentSummary = useMemo(
-    () => getFilteredSummary(baselineSummary, filterState),
-    [baselineSummary, filterState]
+    () => (isLivePg ? dbSummary : getFilteredSummary(baselineSummary, filterState)),
+    [isLivePg, dbSummary, baselineSummary, filterState]
   );
 
   // Comparación matemática de la muestra vs histórico
@@ -421,8 +461,13 @@ export default function Pt4AnalyticsDashboard({
                 <option value="ALL_TIME">Toda la muestra</option>
                 <option value="TODAY">Hoy</option>
                 <option value="YESTERDAY">Ayer</option>
-                <option value="LAST_7_DAYS">Últimos 7 dias</option>
-                <option value="LAST_30_DAYS">Últimos 30 dias</option>
+                <option value="THIS_WEEK">Esta semana</option>
+                <option value="LAST_7_DAYS">Últimos 7 días</option>
+                <option value="THIS_MONTH">Este mes</option>
+                <option value="LAST_30_DAYS">Últimos 30 días</option>
+                <option value="LAST_1K">Últimas 1,000 manos</option>
+                <option value="LAST_5K">Últimas 5,000 manos</option>
+                <option value="LAST_10K">Últimas 10,000 manos</option>
                 <option value="THIS_YEAR">Este año</option>
                 <option value="CUSTOM_DATE">Desde - Hasta</option>
               </select>
@@ -471,6 +516,19 @@ export default function Pt4AnalyticsDashboard({
               </button>
             )}
 
+            {onManualRefresh && (
+              <button
+                type="button"
+                onClick={onManualRefresh}
+                disabled={isRefreshing}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-300 hover:text-white transition-all disabled:opacity-60"
+                title="Actualizar estadísticas desde PokerTracker 4 ahora"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-emerald-400" : ""}`} />
+                <span className="hidden sm:inline">Actualizar</span>
+              </button>
+            )}
+
             <div className="flex items-center gap-1.5">
               <span className="text-slate-400 hidden sm:inline">Muestra:</span>
               <span className="font-semibold text-white px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800">
@@ -482,13 +540,92 @@ export default function Pt4AnalyticsDashboard({
                 )}
               </span>
             </div>
-            {lastLiveSyncTime && (
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-md border font-semibold ${
+                dbSummary.source === "POSTGRES_LIVE"
+                  ? "text-emerald-300 bg-emerald-950/50 border-emerald-700/50"
+                  : isCloudSource
+                  ? "text-sky-300 bg-sky-950/50 border-sky-700/50"
+                  : "text-amber-300 bg-amber-950/40 border-amber-700/50"
+              }`}
+            >
+              {dbSummary.source === "POSTGRES_LIVE"
+                ? "PT4 REAL"
+                : isCloudSource
+                ? "PT4 CLOUD"
+                : "DEMO"}
+            </span>
+            {lastLiveSyncTime && isLivePg && (
               <span className="text-[10px] text-emerald-400/80 bg-emerald-950/40 border border-emerald-800/40 px-2 py-0.5 rounded-md">
                 Sync {lastLiveSyncTime}
               </span>
             )}
           </div>
         </div>
+
+        {isLivePg && (currentSummary.lastHandAt || (currentSummary.handsToday ?? 0) > 0) && (
+          <div className="mt-3 pt-3 border-t border-slate-800/70 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+            <span>
+              Hero: <strong className="text-slate-200">{currentSummary.playerName}</strong>
+            </span>
+            <span>
+              Manos hoy: <strong className="text-emerald-400">{(currentSummary.handsToday ?? 0).toLocaleString()}</strong>
+            </span>
+            <span>
+              Última hora: <strong className="text-white">{(currentSummary.handsLastHour ?? 0).toLocaleString()}</strong>
+            </span>
+            <span>
+              Mesas activas: <strong className="text-indigo-300">{currentSummary.activeTablesLive ?? 0}</strong>
+            </span>
+            {currentSummary.lastHandAt && (
+              <span>
+                Última mano:{" "}
+                <strong className="text-slate-200">
+                  {new Date(currentSummary.lastHandAt).toLocaleString()}
+                </strong>
+              </span>
+            )}
+          </div>
+        )}
+
+        {cloudNeedsAuth && onUnlockCloud && (
+          <form
+            onSubmit={submitCloudUnlock}
+            className="mt-3 p-3.5 rounded-xl bg-sky-950/30 border border-sky-500/30 flex flex-col sm:flex-row sm:items-center gap-3"
+          >
+            <div className="flex-1 text-xs text-sky-100">
+              <strong className="block mb-0.5">Acceso privado a tus stats en Supabase Cloud</strong>
+              <span className="text-sky-200/80">
+                Ingresa tu clave privada para desbloquear tu base de datos real en este navegador (se recuerda por 1 año).
+              </span>
+              {cloudAuthError && (
+                <span className="block text-rose-300 font-medium mt-1">{cloudAuthError}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                type="password"
+                value={cloudTokenInput}
+                onChange={(e) => setCloudTokenInput(e.target.value)}
+                placeholder="Clave de acceso"
+                className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white w-44"
+              />
+              <button
+                type="submit"
+                disabled={unlockingCloud}
+                className="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {unlockingCloud ? "Validando..." : "Desbloquear"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {liveError && (
+          <div className="mt-3 p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
+            <strong>Error PT4:</strong> {liveError}
+          </div>
+        )}
 
         {/* Selector de Rango Personalizado (Desde - Hasta) */}
         {filterState.preset === "CUSTOM_DATE" && (

@@ -1,7 +1,11 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { DEMO_PT4_DATABASE, Pt4DatabaseSummary } from "@/data/pt4Analytics";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  DEMO_PT4_DATABASE,
+  Pt4DatabaseSummary,
+  SampleFilterState,
+} from "@/data/pt4Analytics";
 import {
   ALL_SPOTS,
   OVERRIDES_KEY,
@@ -57,73 +61,260 @@ export default function HomePage() {
   );
 
   const [dbSummary, setDbSummary] = useState<Pt4DatabaseSummary>(DEMO_PT4_DATABASE);
+  const [baselineSummary, setBaselineSummary] = useState<Pt4DatabaseSummary>(DEMO_PT4_DATABASE);
+  const [sampleFilter, setSampleFilter] = useState<SampleFilterState>({ preset: "ALL_TIME" });
   const [isDbModalOpen, setIsDbModalOpen] = useState(false);
 
   // Sincronización en vivo PT4
   const [isLiveActive, setIsLiveActive] = useState(false);
   const [lastLiveSyncTime, setLastLiveSyncTime] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [dataMode, setDataMode] = useState<"AUTO" | "LOCAL" | "CLOUD">("AUTO");
+  const [cloudNeedsAuth, setCloudNeedsAuth] = useState(false);
+  const sampleFilterRef = useRef<SampleFilterState>(sampleFilter);
+  const dataModeRef = useRef<"AUTO" | "LOCAL" | "CLOUD">(dataMode);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    sampleFilterRef.current = sampleFilter;
+  }, [sampleFilter]);
+
+  useEffect(() => {
+    dataModeRef.current = dataMode;
+  }, [dataMode]);
 
   // Rangos importados por el usuario
   const [overrides, setOverrides] = useState<Record<string, RangeOverride>>({});
   const [isImportOpen, setIsImportOpen] = useState(false);
 
+  function formatNowTime() {
+    return new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  }
+
   function handleSelectDatabase(newDb: Pt4DatabaseSummary) {
     setDbSummary(newDb);
+    if (!newDb.samplePreset || newDb.samplePreset === "ALL_TIME") {
+      setBaselineSummary(newDb);
+    }
+    if (newDb.source === "POSTGRES_LIVE") {
+      setDataMode("LOCAL");
+      dataModeRef.current = "LOCAL";
+      setCloudNeedsAuth(false);
+      setLiveError(null);
+      setIsLiveActive(true);
+      setLastLiveSyncTime(formatNowTime());
+    } else if (newDb.source === "SUPABASE_CLOUD") {
+      setDataMode("CLOUD");
+      dataModeRef.current = "CLOUD";
+      setCloudNeedsAuth(false);
+      setLiveError(null);
+      setIsLiveActive(true);
+      setLastLiveSyncTime(formatNowTime());
+    } else {
+      setIsLiveActive(false);
+      setLiveError(null);
+    }
     try {
       localStorage.setItem("ist-coach-current-db", JSON.stringify(newDb));
     } catch {}
   }
 
-  async function refreshLiveStats() {
-    try {
-      setIsRefreshing(true);
-      const cfgStr = localStorage.getItem("ist-coach-pt4-config");
-      const cfg = cfgStr
-        ? JSON.parse(cfgStr)
-        : {
-            host: "localhost",
-            port: 5432,
-            database: "PT4 DB",
-            user: "postgres",
-            password: "dbpass",
-            playerName: "",
-          };
+  const fetchFromCloud = useCallback(
+    async (filterToUse: SampleFilterState): Promise<"OK" | "AUTH" | "NOT_CONFIGURED" | "ERROR"> => {
+      try {
+        const params = new URLSearchParams({
+          preset: filterToUse.preset,
+          includeBaseline: filterToUse.preset !== "ALL_TIME" ? "1" : "0",
+        });
+        const res = await fetch(`/api/pt4/cloud?${params.toString()}`, {
+          method: "GET",
+          cache: "no-store",
+        });
+        const data = await res.json();
+        if (res.status === 401 && data.requiresAuth) {
+          setCloudNeedsAuth(true);
+          setDataMode("CLOUD");
+          dataModeRef.current = "CLOUD";
+          setLiveError(null);
+          return "AUTH";
+        }
+        if (data.notConfigured) {
+          return "NOT_CONFIGURED";
+        }
+        if (data.ok && data.summary) {
+          setDbSummary(data.summary);
+          if (data.baseline) {
+            setBaselineSummary(data.baseline);
+          } else if (filterToUse.preset === "ALL_TIME") {
+            setBaselineSummary(data.summary);
+          }
+          setCloudNeedsAuth(false);
+          setDataMode("CLOUD");
+          dataModeRef.current = "CLOUD";
+          setLiveError(null);
+          setLastLiveSyncTime(formatNowTime());
+          try {
+            if (filterToUse.preset === "ALL_TIME") {
+              localStorage.setItem("ist-coach-current-db", JSON.stringify(data.summary));
+            }
+          } catch {}
+          return "OK";
+        }
+        setLiveError(data.error || "No se pudo leer tu snapshot desde Supabase.");
+        return "ERROR";
+      } catch {
+        setLiveError("Error de red al consultar Supabase Cloud.");
+        return "ERROR";
+      }
+    },
+    []
+  );
 
-      const res = await fetch("/api/pt4", {
+  const refreshLiveStats = useCallback(
+    async (filterOverride?: SampleFilterState): Promise<boolean> => {
+      if (inFlightRef.current) return false;
+      inFlightRef.current = true;
+      const activeFilter = filterOverride || sampleFilterRef.current;
+
+      try {
+        setIsRefreshing(true);
+
+        // Si ya estamos en modo CLOUD (ej: PC del trabajo / Vercel), consultar Supabase directo
+        if (dataModeRef.current === "CLOUD") {
+          const cloudResult = await fetchFromCloud(activeFilter);
+          return cloudResult === "OK";
+        }
+
+        const cfgStr = localStorage.getItem("ist-coach-pt4-config");
+        const cfg = cfgStr
+          ? JSON.parse(cfgStr)
+          : {
+              host: "localhost",
+              port: 5432,
+              database: "PT4 DB",
+              user: "postgres",
+              password: "dbpass",
+              playerName: "",
+            };
+
+        const res = await fetch("/api/pt4", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({
+            ...cfg,
+            action: "fetch_stats",
+            sampleFilter: activeFilter,
+            includeBaseline: activeFilter.preset !== "ALL_TIME",
+          }),
+        });
+        const data = await res.json();
+        if (data.ok && data.summary) {
+          setDbSummary(data.summary);
+          if (data.baseline) {
+            setBaselineSummary(data.baseline);
+          } else if (activeFilter.preset === "ALL_TIME") {
+            setBaselineSummary(data.summary);
+          }
+          setDataMode("LOCAL");
+          dataModeRef.current = "LOCAL";
+          setCloudNeedsAuth(false);
+          setLiveError(null);
+          setLastLiveSyncTime(formatNowTime());
+          try {
+            if (activeFilter.preset === "ALL_TIME") {
+              localStorage.setItem("ist-coach-current-db", JSON.stringify(data.summary));
+            }
+          } catch {}
+          return true;
+        }
+
+        // En modo AUTO (inicio de la app), si PostgreSQL local no responde, intentar Supabase Cloud
+        if (dataModeRef.current === "AUTO") {
+          const cloudResult = await fetchFromCloud(activeFilter);
+          if (cloudResult === "OK") return true;
+          if (cloudResult === "AUTH") return false;
+        }
+
+        setLiveError(data.error || "No se pudo leer la base de datos de PT4.");
+        return false;
+      } catch {
+        if (dataModeRef.current === "AUTO") {
+          const cloudResult = await fetchFromCloud(activeFilter);
+          if (cloudResult === "OK") return true;
+          if (cloudResult === "AUTH") return false;
+        }
+        setLiveError(
+          "No hay conexión con /api/pt4 local ni con Supabase Cloud."
+        );
+        return false;
+      } finally {
+        setIsRefreshing(false);
+        inFlightRef.current = false;
+      }
+    },
+    [fetchFromCloud]
+  );
+
+  async function handleUnlockCloud(token: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await fetch("/api/pt4/cloud", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...cfg,
-          action: "fetch_stats",
-        }),
+        body: JSON.stringify({ action: "unlock", token }),
       });
       const data = await res.json();
-      if (data.ok && data.summary) {
-        handleSelectDatabase(data.summary);
-        const now = new Date();
-        setLastLiveSyncTime(
-          now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-        );
+      if (!data.ok) {
+        return { ok: false, error: data.error || "Clave incorrecta." };
       }
+      setCloudNeedsAuth(false);
+      setDataMode("CLOUD");
+      dataModeRef.current = "CLOUD";
+      const ok = await refreshLiveStats(sampleFilterRef.current);
+      if (ok) setIsLiveActive(true);
+      return { ok: true };
     } catch {
-      // Ignorar fallo de red en live polling
-    } finally {
-      setIsRefreshing(false);
+      return { ok: false, error: "Error de conexión al validar la clave." };
     }
   }
 
+  // Al cambiar filtro de muestra, consultar PostgreSQL local o Supabase Cloud
+  function handleFilterChange(nextFilter: SampleFilterState) {
+    setSampleFilter(nextFilter);
+    sampleFilterRef.current = nextFilter;
+    if (
+      isLiveActive ||
+      dbSummary.source === "POSTGRES_LIVE" ||
+      dbSummary.source === "SUPABASE_CLOUD"
+    ) {
+      void refreshLiveStats(nextFilter);
+    }
+  }
+
+  // Polling: cada 5s en local PT4, cada 30s en Supabase Cloud
   useEffect(() => {
     if (!isLiveActive) return;
-    refreshLiveStats();
-    const interval = setInterval(refreshLiveStats, 5000);
+    const ms = dataMode === "CLOUD" ? 30000 : 5000;
+    const interval = setInterval(() => {
+      void refreshLiveStats();
+    }, ms);
     return () => clearInterval(interval);
-  }, [isLiveActive]);
+  }, [isLiveActive, dataMode, refreshLiveStats]);
 
+  // Carga inicial y auto-conexión a PokerTracker 4 local
   useEffect(() => {
     try {
       const savedDb = localStorage.getItem("ist-coach-current-db");
-      if (savedDb) setDbSummary(JSON.parse(savedDb));
+      if (savedDb) {
+        const parsed = JSON.parse(savedDb);
+        setDbSummary(parsed);
+        setBaselineSummary(parsed);
+      }
 
       const saved = localStorage.getItem(OVERRIDES_KEY);
       if (saved) setOverrides(JSON.parse(saved));
@@ -132,7 +323,14 @@ export default function HomePage() {
     } catch {
       /* sin almacenamiento */
     }
-  }, []);
+
+    // Intentar conexión automática al PostgreSQL local de PT4 al abrir la app
+    void refreshLiveStats({ preset: "ALL_TIME" }).then((connected) => {
+      if (connected) {
+        setIsLiveActive(true);
+      }
+    });
+  }, [refreshLiveStats]);
 
   useEffect(() => {
     try {
@@ -361,12 +559,22 @@ export default function HomePage() {
             <div className="flex items-center gap-2.5 min-w-0">
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
-                  dbSummary.source === "POSTGRES_LIVE" ? "bg-emerald-400" : "bg-indigo-400"
+                  dbSummary.source === "POSTGRES_LIVE"
+                    ? "bg-emerald-400"
+                    : dbSummary.source === "SUPABASE_CLOUD"
+                    ? "bg-sky-400"
+                    : "bg-indigo-400"
                 }`}
               />
               <div className="min-w-0">
                 <span className="text-[11px] font-semibold text-slate-200 block truncate">
-                  {dbSummary.source === "POSTGRES_LIVE" ? dbSummary.playerName : "PT4 Demo"}
+                  {dbSummary.source === "POSTGRES_LIVE"
+                    ? `${dbSummary.playerName} (Local)`
+                    : dbSummary.source === "SUPABASE_CLOUD"
+                    ? `${dbSummary.playerName} (Nube)`
+                    : cloudNeedsAuth
+                    ? "PT4 Nube (Bloqueado)"
+                    : "PT4 Demo"}
                 </span>
                 <span className="text-[10px] text-slate-400 font-mono block">
                   {dbSummary.totalHands.toLocaleString()} manos
@@ -409,15 +617,29 @@ export default function HomePage() {
           {activeTab === "PT4_LEAKS" && (
             <Pt4AnalyticsDashboard
               dbSummary={dbSummary}
+              baselineSummary={baselineSummary}
+              sampleFilter={sampleFilter}
+              onSampleFilterChange={handleFilterChange}
               onOpenPreflopScenario={handleJumpToPreflopScenario}
               onOpenPostflopSpot={handleJumpToPostflopSpot}
               onOpenStudyRoom={() => setActiveTab("STUDY_ROOM")}
               onOpenDbModal={() => setIsDbModalOpen(true)}
               isLiveActive={isLiveActive}
-              onToggleLive={() => setIsLiveActive((prev) => !prev)}
+              onToggleLive={() => {
+                setIsLiveActive((prev) => {
+                  const next = !prev;
+                  if (next) void refreshLiveStats();
+                  return next;
+                });
+              }}
               lastLiveSyncTime={lastLiveSyncTime}
-              onManualRefresh={refreshLiveStats}
+              onManualRefresh={() => {
+                void refreshLiveStats();
+              }}
               isRefreshing={isRefreshing}
+              liveError={liveError}
+              cloudNeedsAuth={cloudNeedsAuth}
+              onUnlockCloud={handleUnlockCloud}
             />
           )}
 

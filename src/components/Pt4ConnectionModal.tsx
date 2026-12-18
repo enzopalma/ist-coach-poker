@@ -39,6 +39,7 @@ export default function Pt4ConnectionModal({
   const [playerName, setPlayerName] = useState("");
 
   const [loading, setLoading] = useState(false);
+  const [playersList, setPlayersList] = useState<{ name: string; hands: number; isHero?: boolean }[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [csvSuccessMsg, setCsvSuccessMsg] = useState<string | null>(null);
 
@@ -157,6 +158,38 @@ export default function Pt4ConnectionModal({
       }
     };
     reader.readAsText(file);
+  }
+
+  async function handleListPlayers() {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/pt4", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          host,
+          port: Number(port),
+          database,
+          user,
+          password,
+          action: "list_players",
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        setErrorMsg(data.error || "No se pudo listar jugadores de PT4");
+      } else if (Array.isArray(data.players)) {
+        setPlayersList(data.players);
+        if (!playerName && data.players.length > 0) {
+          setPlayerName(data.players[0].name);
+        }
+      }
+    } catch {
+      setErrorMsg("Error al conectar con PostgreSQL de PokerTracker 4.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleConnectRemoteDb(e: React.FormEvent) {
@@ -363,6 +396,39 @@ export default function Pt4ConnectionModal({
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div className="sm:col-span-2">
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">
+                  Jugador / Hero en PT4 (vacío = auto-detectar)
+                </label>
+                <input
+                  type="text"
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value)}
+                  placeholder="Ej: TEdeTILO96"
+                  list="pt4-players-datalist"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                />
+                {playersList.length > 0 && (
+                  <datalist id="pt4-players-datalist">
+                    {playersList.map((p) => (
+                      <option key={p.name} value={p.name}>
+                        {p.name} ({p.hands.toLocaleString()} manos{p.isHero ? " · Hero" : ""})
+                      </option>
+                    ))}
+                  </datalist>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleListPlayers}
+                disabled={loading}
+                className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 font-medium"
+              >
+                Detectar jugadores
+              </button>
             </div>
 
             <div className="flex justify-end">

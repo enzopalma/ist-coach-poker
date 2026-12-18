@@ -19,7 +19,7 @@ export interface PositionStats {
 }
 
 export interface Pt4DatabaseSummary {
-  source: "DEMO" | "POSTGRES_LIVE" | "CSV_IMPORT";
+  source: "DEMO" | "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "CSV_IMPORT";
   playerName: string;
   databaseName: string;
   stakeLabel: string;
@@ -37,6 +37,12 @@ export interface Pt4DatabaseSummary {
   globalWsd: number;
   globalWwsf: number;
   positions: Record<Position, PositionStats>;
+  lastHandAt?: string | null;
+  handsToday?: number;
+  handsLastHour?: number;
+  activeTablesLive?: number;
+  samplePreset?: SampleFilterPreset;
+  syncedAt?: string;
 }
 
 export interface GtoPositionTarget {

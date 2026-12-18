@@ -1,43 +1,96 @@
 /**
- * IST COACH - Agente Sincronizador de PokerTracker 4 a la Web
- * -----------------------------------------------------------
- * Como PokerTracker 4 guarda tus manos en el PostgreSQL de tu PC (localhost:5432)
- * y nuestra plataforma vive en la Web (en red), este script lee tu base de datos
- * local de PT4 y genera el archivo `mi_pt4_cloud.json` (o lo envía a la nube)
- * para cargarlo en 1 clic en la aplicación web.
+ * IST COACH - Agente Sincronizador de PokerTracker 4 -> Supabase Cloud
+ * --------------------------------------------------------------------
+ * Lee tu base de datos local de PT4 (localhost:5432) y sube únicamente
+ * los resúmenes agregados por posición y por filtro de muestra a tu
+ * proyecto privado de Supabase (`public.pt4_snapshots`).
  *
  * Uso:
- *   node pt4-sync-agent.mjs
- *   node pt4-sync-agent.mjs --filter=today
- *   node pt4-sync-agent.mjs --filter=this_month
- *   node pt4-sync-agent.mjs --filter=last_10k
- *   node pt4-sync-agent.mjs --since=2026-10-01
+ *   node pt4-sync-agent.mjs              # Sincroniza una vez (nube si hay .env.local, sino JSON)
+ *   node pt4-sync-agent.mjs --watch      # Vigila continuamente cada 30s y sube solo si hay manos nuevas
+ *   node pt4-sync-agent.mjs --watch --interval=60
+ *   node pt4-sync-agent.mjs --file       # Fuerza generar mi_pt4_cloud.json local
+ *   node pt4-sync-agent.mjs --force      # Sube aunque no hayan cambiado las manos
  */
 
 import pg from "pg";
 import fs from "fs";
+import path from "path";
 
 const { Client } = pg;
 
-// Parse CLI flags: --filter=today, --since=YYYY-MM-DD, etc.
-const args = process.argv.slice(2);
-function getArg(name) {
-  const match = args.find((a) => a.startsWith(`--${name}=`));
-  return match ? match.split("=")[1] : null;
+// Cargar .env.local y .env automáticamente (sin dependencias extra)
+function loadEnvFile(filename) {
+  const fullPath = path.resolve(process.cwd(), filename);
+  if (!fs.existsSync(fullPath)) return;
+  const content = fs.readFileSync(fullPath, "utf-8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = line.slice(0, eqIdx).trim();
+    let value = line.slice(eqIdx + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (!process.env[key]) {
+      process.env[key] = value;
+    }
+  }
 }
 
-const filterArg = (getArg("filter") || process.env.PT4_FILTER || "ALL_TIME").toUpperCase();
-const sinceArg = getArg("since") || process.env.PT4_SINCE;
-const untilArg = getArg("until") || process.env.PT4_UNTIL;
+loadEnvFile(".env.local");
+loadEnvFile(".env");
 
-const config = {
+const args = process.argv.slice(2);
+const hasFlag = (name) => args.includes(`--${name}`);
+const getArg = (name) => {
+  const match = args.find((a) => a.startsWith(`--${name}=`));
+  return match ? match.slice(name.length + 3) : null;
+};
+
+const watchMode = hasFlag("watch");
+const forceSync = hasFlag("force");
+const fileOnly = hasFlag("file");
+const intervalSec = Math.max(10, Number(getArg("interval") || process.env.PT4_SYNC_INTERVAL || 30));
+
+const pgConfig = {
   host: process.env.PT4_HOST || "localhost",
   port: Number(process.env.PT4_PORT || 5432),
   database: process.env.PT4_DB || "PT4 DB",
   user: process.env.PT4_USER || "postgres",
   password: process.env.PT4_PASSWORD || "dbpass",
+  connectionTimeoutMillis: 5000,
 };
 
+const configuredPlayer = (process.env.PT4_PLAYER || getArg("player") || "").trim();
+const supabaseUrl = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(
+  /\/+$/,
+  ""
+);
+const supabaseSecretKey =
+  process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+
+const SYNC_PRESETS = [
+  "ALL_TIME",
+  "TODAY",
+  "YESTERDAY",
+  "THIS_WEEK",
+  "LAST_7_DAYS",
+  "THIS_MONTH",
+  "LAST_30_DAYS",
+  "LAST_1K",
+  "LAST_5K",
+  "LAST_10K",
+  "THIS_YEAR",
+];
+
+// PT4 position mapping from public.lookup_positions:
+// 0 = BTN, 1 = CO, 2 = MP, 3/4/5 = EP/UTG, 8 = BB, 9 = SB
 function mapPt4Pos(pt4Pos) {
   switch (Number(pt4Pos)) {
     case 0: return "BTN";
@@ -46,144 +99,400 @@ function mapPt4Pos(pt4Pos) {
     case 3:
     case 4:
     case 5: return "UTG";
-    case 8: return "SB";
-    case 9: return "BB";
+    case 8: return "BB";
+    case 9: return "SB";
     default: return null;
   }
 }
 
-async function syncPt4ToCloudFile() {
-  console.log("🔄 Conectando con tu base de datos local de PokerTracker 4...");
-  const client = new Client(config);
+function emptyBucket() {
+  return {
+    hands: 0,
+    vpip_cnt: 0,
+    pfr_cnt: 0,
+    rfi_cnt: 0,
+    rfi_opp: 0,
+    threebet_cnt: 0,
+    threebet_opp: 0,
+    fold_3bet_opp: 0,
+    fold_3bet_cnt: 0,
+    ccall_cnt: 0,
+    cbet_f_cnt: 0,
+    cbet_f_opp: 0,
+    cbet_t_cnt: 0,
+    cbet_t_opp: 0,
+    saw_flop_cnt: 0,
+    wtsd_cnt: 0,
+    wsd_cnt: 0,
+    wwsf_cnt: 0,
+    net_won: 0,
+    total_bb_won: 0,
+    total_ev_bb_won: 0,
+  };
+}
 
-  try {
-    await client.connect();
-    const playerRes = await client.query(`
-      SELECT p.id_player, p.player_name, COUNT(s.id_hand) AS hands
-      FROM player p
-      JOIN cash_hand_player_statistics s ON s.id_player = p.id_player
-      GROUP BY p.id_player, p.player_name
-      ORDER BY hands DESC
-      LIMIT 1;
-    `);
-
-    if (playerRes.rows.length === 0) {
-      console.error("⚠️ No se encontraron manos de Cash Games en esta base de datos de PT4.");
-      await client.end();
-      process.exit(1);
-    }
-
-    const hero = playerRes.rows[0];
-    console.log(`✅ Jugador detectado: ${hero.player_name} (${hero.hands} manos)`);
-
-    // Filtro de muestra (PokerTracker 4)
-    let filterClause = "";
-    const qParams = [hero.id_player];
-
-    if (filterArg === "TODAY") {
-      filterClause = " AND s.date_played >= CURRENT_DATE";
-      console.log("📅 Filtro aplicado: Sesión de Hoy");
-    } else if (filterArg === "YESTERDAY") {
-      filterClause = " AND s.date_played >= (CURRENT_DATE - INTERVAL '1 day') AND s.date_played < CURRENT_DATE";
-      console.log("📅 Filtro aplicado: Sesión de Ayer");
-    } else if (filterArg === "THIS_WEEK") {
-      filterClause = " AND s.date_played >= date_trunc('week', CURRENT_DATE)";
-      console.log("📅 Filtro aplicado: Esta Semana");
-    } else if (filterArg === "THIS_MONTH") {
-      filterClause = " AND s.date_played >= date_trunc('month', CURRENT_DATE)";
-      console.log("📅 Filtro aplicado: Este Mes");
-    } else if (filterArg === "LAST_MONTH") {
-      filterClause = " AND s.date_played >= (date_trunc('month', CURRENT_DATE) - INTERVAL '1 month') AND s.date_played < date_trunc('month', CURRENT_DATE)";
-      console.log("📅 Filtro aplicado: Mes Anterior");
-    } else if (filterArg === "THIS_YEAR") {
-      filterClause = " AND s.date_played >= date_trunc('year', CURRENT_DATE)";
-      console.log("📅 Filtro aplicado: Este Año");
-    } else if (filterArg === "LAST_30_DAYS") {
-      filterClause = " AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '30 days')";
-      console.log("📅 Filtro aplicado: Últimos 30 Días");
-    } else if (sinceArg) {
-      qParams.push(sinceArg);
-      filterClause = ` AND s.date_played >= $${qParams.length}`;
-      if (untilArg) {
-        qParams.push(untilArg + " 23:59:59");
-        filterClause += ` AND s.date_played <= $${qParams.length}`;
-      }
-      console.log(`📅 Filtro aplicado: Desde ${sinceArg} ${untilArg ? `hasta ${untilArg}` : ""}`);
-    } else if (filterArg.startsWith("LAST_") || ["1K", "5K", "10K", "25K", "50K"].some((k) => filterArg.includes(k))) {
-      const numMatch = filterArg.match(/\d+/);
-      const limit = numMatch ? Number(numMatch[0]) * (filterArg.includes("K") ? 1000 : 1) : 10000;
-      filterClause = ` AND s.id_hand IN (SELECT sub.id_hand FROM cash_hand_player_statistics sub WHERE sub.id_player = $1 ORDER BY sub.date_played DESC LIMIT ${limit})`;
-      console.log(`🎯 Filtro aplicado: Últimas ${limit.toLocaleString()} manos`);
-    }
-
-    const statsRes = await client.query(
-      `
-      SELECT
-        s.position AS pt4_pos,
-        COUNT(s.id_hand) AS hands,
-        SUM(CASE WHEN s.flg_vpip THEN 1 ELSE 0 END) AS vpip_cnt,
-        SUM(CASE WHEN s.cnt_p_raise > 0 THEN 1 ELSE 0 END) AS pfr_cnt,
-        SUM(CASE WHEN s.flg_p_first_raise THEN 1 ELSE 0 END) AS rfi_cnt,
-        SUM(CASE WHEN s.flg_p_3bet THEN 1 ELSE 0 END) AS threebet_cnt,
-        SUM(CASE WHEN s.flg_p_3bet_opp THEN 1 ELSE 0 END) AS threebet_opp,
-        SUM(CASE WHEN s.flg_p_ccall THEN 1 ELSE 0 END) AS ccall_cnt,
-        SUM(CASE WHEN s.flg_f_cbet THEN 1 ELSE 0 END) AS cbet_f_cnt,
-        SUM(CASE WHEN s.flg_f_cbet_opp THEN 1 ELSE 0 END) AS cbet_f_opp,
-        SUM(s.amt_won) AS net_won,
-        SUM(CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END) AS total_bb_won
-      FROM cash_hand_player_statistics s
-      LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
-      WHERE s.id_player = $1 ${filterClause}
-      GROUP BY s.position;
-      `,
-      qParams
-    );
-
-    await client.end();
-
-    const pct = (n, d) => (d > 0 ? Number(((n / d) * 100).toFixed(1)) : 0);
-    const positions = {};
-    let totalHands = 0;
-    let totalNetWon = 0;
-    let totalBbWon = 0;
-
-    for (const row of statsRes.rows) {
-      const pos = mapPt4Pos(row.pt4_pos);
-      if (!pos) continue;
-      const h = Number(row.hands || 0);
-      totalHands += h;
-      totalNetWon += Number(row.net_won || 0);
-      totalBbWon += Number(row.total_bb_won || 0);
-
-      positions[pos] = {
-        pos,
-        hands: h,
-        vpip: pct(Number(row.vpip_cnt), h),
-        pfr: pct(Number(row.pfr_cnt), h),
-        rfi: pct(Number(row.rfi_cnt), h),
-        threeBet: pct(Number(row.threebet_cnt), Number(row.threebet_opp)),
-        coldCall: pct(Number(row.ccall_cnt), h),
-        cbetFlop: pct(Number(row.cbet_f_cnt), Number(row.cbet_f_opp)),
-        bb100: h > 0 ? Number(((Number(row.total_bb_won) / h) * 100).toFixed(1)) : 0,
-      };
-    }
-
-    const cloudPayload = {
-      source: "PT4_SYNC_FILE",
-      playerName: hero.player_name,
-      databaseName: `PT4 Sincronizado (${hero.player_name})`,
-      totalHands,
-      netWonUsd: Number(totalNetWon.toFixed(2)),
-      bb100: totalHands > 0 ? Number(((totalBbWon / totalHands) * 100).toFixed(2)) : 0,
-      positions,
-      syncedAt: new Date().toISOString(),
-    };
-
-    fs.writeFileSync("mi_pt4_cloud.json", JSON.stringify(cloudPayload, null, 2), "utf-8");
-    console.log("🚀 ¡Listo! Archivo 'mi_pt4_cloud.json' generado. Súbelo en la Web App para ver tus estadísticas reales.");
-  } catch (err) {
-    console.error("❌ Error al conectar con PostgreSQL de PT4:", err.message);
+function getFilterClause(preset) {
+  switch (preset) {
+    case "TODAY":
+      return " AND s.date_played >= CURRENT_DATE";
+    case "YESTERDAY":
+      return " AND s.date_played >= (CURRENT_DATE - INTERVAL '1 day') AND s.date_played < CURRENT_DATE";
+    case "THIS_WEEK":
+      return " AND s.date_played >= date_trunc('week', CURRENT_DATE)";
+    case "LAST_7_DAYS":
+      return " AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '7 days')";
+    case "THIS_MONTH":
+      return " AND s.date_played >= date_trunc('month', CURRENT_DATE)";
+    case "LAST_30_DAYS":
+      return " AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '30 days')";
+    case "THIS_YEAR":
+      return " AND s.date_played >= date_trunc('year', CURRENT_DATE)";
+    case "LAST_1K":
+      return " AND s.id_hand IN (SELECT sub.id_hand FROM cash_hand_player_statistics sub WHERE sub.id_player = $1 ORDER BY sub.date_played DESC LIMIT 1000)";
+    case "LAST_5K":
+      return " AND s.id_hand IN (SELECT sub.id_hand FROM cash_hand_player_statistics sub WHERE sub.id_player = $1 ORDER BY sub.date_played DESC LIMIT 5000)";
+    case "LAST_10K":
+      return " AND s.id_hand IN (SELECT sub.id_hand FROM cash_hand_player_statistics sub WHERE sub.id_player = $1 ORDER BY sub.date_played DESC LIMIT 10000)";
+    default:
+      return "";
   }
 }
 
-syncPt4ToCloudFile();
+function formatSummary(rows, playerName, database, preset, liveMeta) {
+  const buckets = {
+    UTG: emptyBucket(),
+    MP: emptyBucket(),
+    CO: emptyBucket(),
+    BTN: emptyBucket(),
+    SB: emptyBucket(),
+    BB: emptyBucket(),
+  };
+
+  for (const row of rows) {
+    const pos = mapPt4Pos(row.pt4_pos);
+    if (!pos) continue;
+    const b = buckets[pos];
+    b.hands += Number(row.hands || 0);
+    b.vpip_cnt += Number(row.vpip_cnt || 0);
+    b.pfr_cnt += Number(row.pfr_cnt || 0);
+    b.rfi_cnt += Number(row.rfi_cnt || 0);
+    b.rfi_opp += Number(row.rfi_opp || 0);
+    b.threebet_cnt += Number(row.threebet_cnt || 0);
+    b.threebet_opp += Number(row.threebet_opp || 0);
+    b.fold_3bet_opp += Number(row.fold_3bet_opp || 0);
+    b.fold_3bet_cnt += Number(row.fold_3bet_cnt || 0);
+    b.ccall_cnt += Number(row.ccall_cnt || 0);
+    b.cbet_f_cnt += Number(row.cbet_f_cnt || 0);
+    b.cbet_f_opp += Number(row.cbet_f_opp || 0);
+    b.cbet_t_cnt += Number(row.cbet_t_cnt || 0);
+    b.cbet_t_opp += Number(row.cbet_t_opp || 0);
+    b.saw_flop_cnt += Number(row.saw_flop_cnt || 0);
+    b.wtsd_cnt += Number(row.wtsd_cnt || 0);
+    b.wsd_cnt += Number(row.wsd_cnt || 0);
+    b.wwsf_cnt += Number(row.wwsf_cnt || 0);
+    b.net_won += Number(row.net_won || 0);
+    b.total_bb_won += Number(row.total_bb_won || 0);
+    b.total_ev_bb_won += Number(row.total_ev_bb_won || 0);
+  }
+
+  const pct = (n, d) => (d > 0 ? Number(((n / d) * 100).toFixed(1)) : 0);
+  const positions = {};
+  let totalHands = 0,
+    totalNetWon = 0,
+    totalBbWon = 0,
+    totalEvBbWon = 0,
+    gVpip = 0,
+    gPfr = 0,
+    g3bCnt = 0,
+    g3bOpp = 0,
+    gF3bCnt = 0,
+    gF3bOpp = 0,
+    gCbfCnt = 0,
+    gCbfOpp = 0,
+    gCbtCnt = 0,
+    gCbtOpp = 0,
+    gSawFlop = 0,
+    gWtsd = 0,
+    gWsd = 0,
+    gWwsf = 0;
+
+  for (const pos of ["UTG", "MP", "CO", "BTN", "SB", "BB"]) {
+    const b = buckets[pos];
+    totalHands += b.hands;
+    totalNetWon += b.net_won;
+    totalBbWon += b.total_bb_won;
+    totalEvBbWon += b.total_ev_bb_won;
+    gVpip += b.vpip_cnt;
+    gPfr += b.pfr_cnt;
+    g3bCnt += b.threebet_cnt;
+    g3bOpp += b.threebet_opp;
+    gF3bCnt += b.fold_3bet_cnt;
+    gF3bOpp += b.fold_3bet_opp;
+    gCbfCnt += b.cbet_f_cnt;
+    gCbfOpp += b.cbet_f_opp;
+    gCbtCnt += b.cbet_t_cnt;
+    gCbtOpp += b.cbet_t_opp;
+    gSawFlop += b.saw_flop_cnt;
+    gWtsd += b.wtsd_cnt;
+    gWsd += b.wsd_cnt;
+    gWwsf += b.wwsf_cnt;
+
+    positions[pos] = {
+      position: pos,
+      hands: b.hands,
+      vpip: pct(b.vpip_cnt, b.hands),
+      pfr: pct(b.pfr_cnt, b.hands),
+      rfi: pct(b.rfi_cnt, b.rfi_opp),
+      threeBet: pct(b.threebet_cnt, b.threebet_opp),
+      foldTo3Bet: pct(b.fold_3bet_cnt, b.fold_3bet_opp),
+      coldCall: pct(b.ccall_cnt, b.hands),
+      cbetFlop: pct(b.cbet_f_cnt, b.cbet_f_opp),
+      cbetTurn: pct(b.cbet_t_cnt, b.cbet_t_opp),
+      wtsd: pct(b.wtsd_cnt, b.saw_flop_cnt),
+      wsd: pct(b.wsd_cnt, b.wtsd_cnt),
+      wwsf: pct(b.wwsf_cnt, b.saw_flop_cnt),
+      bb100: b.hands > 0 ? Number(((b.total_bb_won / b.hands) * 100).toFixed(1)) : 0,
+      evBb100: b.hands > 0 ? Number(((b.total_ev_bb_won / b.hands) * 100).toFixed(1)) : 0,
+    };
+  }
+
+  return {
+    source: "SUPABASE_CLOUD",
+    playerName,
+    databaseName: database,
+    stakeLabel:
+      preset !== "ALL_TIME" ? `Cash Games PT4 (${preset})` : "Cash Games PT4 Cloud",
+    totalHands,
+    netWonUsd: Number(totalNetWon.toFixed(2)),
+    bb100: totalHands > 0 ? Number(((totalBbWon / totalHands) * 100).toFixed(2)) : 0,
+    evBb100: totalHands > 0 ? Number(((totalEvBbWon / totalHands) * 100).toFixed(2)) : 0,
+    globalVpip: pct(gVpip, totalHands),
+    globalPfr: pct(gPfr, totalHands),
+    global3Bet: pct(g3bCnt, g3bOpp),
+    globalFoldTo3Bet: pct(gF3bCnt, gF3bOpp),
+    globalCbetFlop: pct(gCbfCnt, gCbfOpp),
+    globalCbetTurn: pct(gCbtCnt, gCbtOpp),
+    globalWtsd: pct(gWtsd, gSawFlop),
+    globalWsd: pct(gWsd, gWtsd),
+    globalWwsf: pct(gWwsf, gSawFlop),
+    positions,
+    lastHandAt: liveMeta.lastHandAt,
+    handsToday: liveMeta.handsToday,
+    handsLastHour: liveMeta.handsLastHour,
+    activeTablesLive: liveMeta.activeTablesLive,
+    samplePreset: preset,
+    syncedAt: new Date().toISOString(),
+  };
+}
+
+function buildStatsSql(filterClause) {
+  return `
+    SELECT
+      s.position AS pt4_pos,
+      COUNT(s.id_hand) AS hands,
+      SUM(CASE WHEN s.flg_vpip THEN 1 ELSE 0 END) AS vpip_cnt,
+      SUM(CASE WHEN s.cnt_p_raise > 0 THEN 1 ELSE 0 END) AS pfr_cnt,
+      SUM(CASE WHEN s.flg_p_open THEN 1 ELSE 0 END) AS rfi_cnt,
+      SUM(CASE WHEN s.flg_p_open_opp THEN 1 ELSE 0 END) AS rfi_opp,
+      SUM(CASE WHEN s.flg_p_3bet THEN 1 ELSE 0 END) AS threebet_cnt,
+      SUM(CASE WHEN s.flg_p_3bet_opp THEN 1 ELSE 0 END) AS threebet_opp,
+      SUM(CASE WHEN s.flg_p_first_raise AND s.flg_p_3bet_def_opp THEN 1 ELSE 0 END) AS fold_3bet_opp,
+      SUM(CASE WHEN s.flg_p_first_raise AND s.flg_p_3bet_def_opp AND s.enum_p_3bet_action = 'F' THEN 1 ELSE 0 END) AS fold_3bet_cnt,
+      SUM(CASE WHEN s.flg_p_ccall THEN 1 ELSE 0 END) AS ccall_cnt,
+      SUM(CASE WHEN s.flg_f_cbet THEN 1 ELSE 0 END) AS cbet_f_cnt,
+      SUM(CASE WHEN s.flg_f_cbet_opp THEN 1 ELSE 0 END) AS cbet_f_opp,
+      SUM(CASE WHEN s.flg_t_cbet THEN 1 ELSE 0 END) AS cbet_t_cnt,
+      SUM(CASE WHEN s.flg_t_cbet_opp THEN 1 ELSE 0 END) AS cbet_t_opp,
+      SUM(CASE WHEN s.flg_f_saw THEN 1 ELSE 0 END) AS saw_flop_cnt,
+      SUM(CASE WHEN s.flg_showdown THEN 1 ELSE 0 END) AS wtsd_cnt,
+      SUM(CASE WHEN s.flg_showdown AND s.flg_won_hand THEN 1 ELSE 0 END) AS wsd_cnt,
+      SUM(CASE WHEN s.flg_f_saw AND s.flg_won_hand THEN 1 ELSE 0 END) AS wwsf_cnt,
+      SUM(s.amt_won) AS net_won,
+      SUM(CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END) AS total_bb_won,
+      SUM(CASE WHEN l.amt_bb > 0 THEN (COALESCE(s.amt_expected_won, s.amt_won) / l.amt_bb) ELSE 0 END) AS total_ev_bb_won
+    FROM cash_hand_player_statistics s
+    LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
+    WHERE s.id_player = $1 ${filterClause}
+    GROUP BY s.position;
+  `;
+}
+
+async function upsertSnapshotsToSupabase(rows) {
+  const headers = {
+    apikey: supabaseSecretKey,
+    "Content-Type": "application/json",
+    Prefer: "resolution=merge-duplicates,return=minimal",
+  };
+  if (supabaseSecretKey.startsWith("eyJ")) {
+    headers.Authorization = `Bearer ${supabaseSecretKey}`;
+  }
+
+  const res = await fetch(
+    `${supabaseUrl}/rest/v1/pt4_snapshots?on_conflict=player_name,preset`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify(rows),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Supabase upsert falló (${res.status}): ${errText}`);
+  }
+}
+
+let lastFingerprint = null;
+
+async function syncOnce() {
+  const client = new Client(pgConfig);
+  try {
+    await client.connect();
+
+    let hero = null;
+    if (configuredPlayer) {
+      const pRes = await client.query(
+        `SELECT id_player, player_name FROM player WHERE LOWER(player_name) = LOWER($1) LIMIT 1`,
+        [configuredPlayer]
+      );
+      if (pRes.rows.length > 0) hero = pRes.rows[0];
+    }
+
+    if (!hero) {
+      const topRes = await client.query(`
+        SELECT p.id_player, p.player_name, COUNT(s.id_hand) AS hands,
+               SUM(CASE WHEN s.flg_hero THEN 1 ELSE 0 END) AS hero_hands
+        FROM player p
+        JOIN cash_hand_player_statistics s ON s.id_player = p.id_player
+        GROUP BY p.id_player, p.player_name
+        ORDER BY hero_hands DESC, hands DESC
+        LIMIT 1;
+      `);
+      if (topRes.rows.length === 0) {
+        console.error("⚠️ No se encontraron manos de Cash Games en PT4 DB.");
+        return;
+      }
+      hero = topRes.rows[0];
+    }
+
+    const metaRes = await client.query(
+      `
+      SELECT
+        COUNT(*) AS total_hands,
+        MAX(s.date_played) AS last_hand_at,
+        COUNT(*) FILTER (WHERE s.date_played >= CURRENT_DATE) AS hands_today,
+        COUNT(*) FILTER (WHERE s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '1 hour')) AS hands_last_hour
+      FROM cash_hand_player_statistics s
+      WHERE s.id_player = $1;
+      `,
+      [hero.id_player]
+    );
+    const meta = metaRes.rows[0] || {};
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const fingerprint = `${hero.player_name}|${meta.total_hands}|${meta.last_hand_at}|${todayKey}`;
+
+    if (!forceSync && watchMode && fingerprint === lastFingerprint) {
+      return;
+    }
+
+    const liveTablesRes = await client.query(
+      `
+      SELECT
+        (SELECT COUNT(*) FROM live_cash_table) AS pt4_live_tables,
+        (SELECT COUNT(DISTINCT h.id_table)
+         FROM cash_hand_player_statistics s
+         JOIN cash_hand_summary h ON h.id_hand = s.id_hand
+         WHERE s.id_player = $1
+           AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '10 minutes')) AS recent_tables;
+      `,
+      [hero.id_player]
+    );
+    const lt = liveTablesRes.rows[0] || {};
+    const pt4LiveTables = Number(lt.pt4_live_tables || 0);
+    const recentTables = Number(lt.recent_tables || 0);
+    const liveMeta = {
+      lastHandAt: meta.last_hand_at ? new Date(meta.last_hand_at).toISOString() : null,
+      handsToday: Number(meta.hands_today || 0),
+      handsLastHour: Number(meta.hands_last_hour || 0),
+      activeTablesLive: pt4LiveTables > 0 ? pt4LiveTables : recentTables,
+    };
+
+    const syncedAt = new Date().toISOString();
+    const snapshots = [];
+
+    for (const preset of SYNC_PRESETS) {
+      const statsRes = await client.query(buildStatsSql(getFilterClause(preset)), [
+        hero.id_player,
+      ]);
+      const summary = formatSummary(
+        statsRes.rows,
+        hero.player_name,
+        pgConfig.database,
+        preset,
+        liveMeta
+      );
+      snapshots.push({
+        player_name: hero.player_name,
+        preset,
+        database_name: pgConfig.database,
+        total_hands: summary.totalHands,
+        last_hand_at: liveMeta.lastHandAt,
+        summary,
+        synced_at: syncedAt,
+      });
+    }
+
+    const nowStr = new Date().toLocaleTimeString();
+
+    if (!fileOnly && supabaseUrl && supabaseSecretKey) {
+      await upsertSnapshotsToSupabase(snapshots);
+      lastFingerprint = fingerprint;
+      console.log(
+        `[${nowStr}] ✅ Sincronizado en Supabase: ${hero.player_name} · ${Number(
+          meta.total_hands
+        ).toLocaleString()} manos totales · ${liveMeta.handsToday.toLocaleString()} hoy (${
+          snapshots.length
+        } filtros)`
+      );
+    } else {
+      const allTimeSummary = snapshots[0]?.summary;
+      fs.writeFileSync("mi_pt4_cloud.json", JSON.stringify(allTimeSummary, null, 2), "utf-8");
+      lastFingerprint = fingerprint;
+      console.log(
+        `[${nowStr}] 📄 Archivo 'mi_pt4_cloud.json' generado (${hero.player_name} · ${Number(
+          meta.total_hands
+        ).toLocaleString()} manos).`
+      );
+      if (!fileOnly) {
+        console.log(
+          "ℹ️  Para subir automáticamente a Supabase, agrega SUPABASE_URL y SUPABASE_SECRET_KEY en .env.local."
+        );
+      }
+    }
+  } catch (err) {
+    console.error(`❌ Error de sincronización: ${err.message}`);
+  } finally {
+    try {
+      await client.end();
+    } catch {
+      // ignore close error
+    }
+  }
+}
+
+async function main() {
+  const modeLabel =
+    !fileOnly && supabaseUrl && supabaseSecretKey ? "Supabase Cloud" : "Archivo local JSON";
+  console.log(`🔄 IST Coach PT4 Sync Agent (${modeLabel})`);
+
+  await syncOnce();
+
+  if (watchMode) {
+    console.log(`👀 Vigilando cambios en PT4 cada ${intervalSec}s (Ctrl+C para detener)...`);
+    setInterval(() => {
+      void syncOnce();
+    }, intervalSec * 1000);
+  }
+}
+
+main();
