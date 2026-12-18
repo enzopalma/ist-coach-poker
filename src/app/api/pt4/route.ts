@@ -287,6 +287,8 @@ function formatStatsRows(
         : "Cash Games PT4 Live",
     totalHands,
     netWonUsd: Number(totalNetWon.toFixed(2)),
+    totalBbWon: Number(totalBbWon.toFixed(2)),
+    totalEvBbWon: Number(totalEvBbWon.toFixed(2)),
     bb100: totalHands > 0 ? Number(((totalBbWon / totalHands) * 100).toFixed(2)) : 0,
     evBb100:
       totalHands > 0 ? Number(((totalEvBbWon / totalHands) * 100).toFixed(2)) : 0,
@@ -596,7 +598,7 @@ async function handlePt4Request(params: {
          FROM cash_hand_player_statistics s
          JOIN cash_hand_summary h ON h.id_hand = s.id_hand
          WHERE s.id_player = $1
-           AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '10 minutes')) AS recent_tables;
+           AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '4 minutes')) AS recent_tables;
       `,
       [targetPlayerId]
     );

@@ -25,6 +25,23 @@ import BankrollTracker from "@/components/BankrollTracker";
 import ExploitGuide from "@/components/ExploitGuide";
 import Pt4ConnectionModal from "@/components/Pt4ConnectionModal";
 import {
+  ActiveSessionState,
+  SavedSessionRecord,
+  SessionQuality,
+  TableSpeedMode,
+  computeLiveSessionMetrics,
+  createInitialSessionState,
+  extractPt4Anchor,
+  formatClock,
+  getDefaultHandsPerTableHour,
+  getElapsedSeconds,
+  isLivePt4Source,
+  loadActiveSession,
+  loadSessionHistory,
+  persistActiveSession,
+  persistSessionHistory,
+} from "@/lib/sessionTracker";
+import {
   Timer,
   Coffee,
   FileSearch,
@@ -87,6 +104,14 @@ export default function HomePage() {
   // Rangos importados por el usuario
   const [overrides, setOverrides] = useState<Record<string, RangeOverride>>({});
   const [isImportOpen, setIsImportOpen] = useState(false);
+
+  // Sesión en vivo & tracking real de manos (persistido entre pestañas y recargas)
+  const [liveSession, setLiveSession] = useState<ActiveSessionState>(() =>
+    createInitialSessionState()
+  );
+  const [sessionHistory, setSessionHistory] = useState<SavedSessionRecord[]>([]);
+  const [sessionNowMs, setSessionNowMs] = useState<number>(() => Date.now());
+  const sessionHydratedRef = useRef(false);
 
   function formatNowTime() {
     return new Date().toLocaleTimeString([], {
@@ -320,8 +345,13 @@ export default function HomePage() {
       if (saved) setOverrides(JSON.parse(saved));
       const last = localStorage.getItem("ist-coach-last-spot");
       if (last && ALL_SPOTS.some((s) => s.id === last)) setSelectedScenarioId(last);
+
+      setLiveSession(loadActiveSession());
+      setSessionHistory(loadSessionHistory());
+      setSessionNowMs(Date.now());
+      sessionHydratedRef.current = true;
     } catch {
-      /* sin almacenamiento */
+      sessionHydratedRef.current = true;
     }
 
     // Intentar conexión automática al PostgreSQL local de PT4 al abrir la app
@@ -339,6 +369,261 @@ export default function HomePage() {
       /* ignorar */
     }
   }, [selectedScenarioId]);
+
+  // Persistir sesión en vivo cuando cambia
+  useEffect(() => {
+    if (!sessionHydratedRef.current) return;
+    persistActiveSession(liveSession);
+  }, [liveSession]);
+
+  // Tick del reloj basado en timestamps (sin drift aunque la pestaña esté en segundo plano)
+  useEffect(() => {
+    if (!liveSession.isRunning) return;
+    setSessionNowMs(Date.now());
+    const interval = setInterval(() => {
+      setSessionNowMs(Date.now());
+    }, 1000);
+    const onVisChange = () => {
+      if (!document.hidden) setSessionNowMs(Date.now());
+    };
+    document.addEventListener("visibilitychange", onVisChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisChange);
+    };
+  }, [liveSession.isRunning]);
+
+  // Sincronizar manos reales, resultados BB y muestreo de mesas desde PT4 al actualizarse
+  useEffect(() => {
+    if (!sessionHydratedRef.current) return;
+    const currentAnchor = extractPt4Anchor(baselineSummary);
+    if (!currentAnchor) return;
+
+    const liveTables = dbSummary.activeTablesLive ?? baselineSummary.activeTablesLive ?? 0;
+    const syncStamp = dbSummary.syncedAt || baselineSummary.syncedAt || null;
+
+    setLiveSession((prev) => {
+      const prevAnchor = prev.lastPt4Anchor;
+      const sameStream =
+        prevAnchor &&
+        prevAnchor.source === currentAnchor.source &&
+        prevAnchor.playerName === currentAnchor.playerName;
+
+      // Si el reloj está pausado, solo actualizar el ancla para no sumar manos jugadas en pausa
+      if (!prev.isRunning) {
+        if (
+          sameStream &&
+          prevAnchor.totalHands === currentAnchor.totalHands &&
+          prevAnchor.totalBbWon === currentAnchor.totalBbWon
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          lastPt4Anchor: currentAnchor,
+        };
+      }
+
+      // Si el reloj está corriendo y aún no había ancla o cambió la fuente/jugador, anclar ahora
+      if (!sameStream) {
+        const shouldSample = liveTables > 0 && syncStamp !== prev.lastSampledSyncAt;
+        return {
+          ...prev,
+          lastPt4Anchor: currentAnchor,
+          pt4TableSamplesSum: shouldSample ? prev.pt4TableSamplesSum + liveTables : prev.pt4TableSamplesSum,
+          pt4TableSamplesCount: shouldSample ? prev.pt4TableSamplesCount + 1 : prev.pt4TableSamplesCount,
+          lastSampledSyncAt: shouldSample ? syncStamp : prev.lastSampledSyncAt,
+        };
+      }
+
+      const deltaHands = Math.max(0, currentAnchor.totalHands - prevAnchor.totalHands);
+      const deltaBb =
+        deltaHands > 0 ? Number((currentAnchor.totalBbWon - prevAnchor.totalBbWon).toFixed(2)) : 0;
+      const deltaEvBb =
+        deltaHands > 0 ? Number((currentAnchor.totalEvBbWon - prevAnchor.totalEvBbWon).toFixed(2)) : 0;
+      const deltaUsd =
+        deltaHands > 0 ? Number((currentAnchor.netWonUsd - prevAnchor.netWonUsd).toFixed(2)) : 0;
+
+      const shouldSample = liveTables > 0 && syncStamp !== prev.lastSampledSyncAt;
+
+      if (deltaHands === 0 && !shouldSample) {
+        return prev;
+      }
+
+      return {
+        ...prev,
+        pt4Hands: prev.pt4Hands + deltaHands,
+        pt4BbWon: Number((prev.pt4BbWon + deltaBb).toFixed(2)),
+        pt4EvBbWon: Number((prev.pt4EvBbWon + deltaEvBb).toFixed(2)),
+        pt4NetWonUsd: Number((prev.pt4NetWonUsd + deltaUsd).toFixed(2)),
+        pt4TableSamplesSum: shouldSample ? prev.pt4TableSamplesSum + liveTables : prev.pt4TableSamplesSum,
+        pt4TableSamplesCount: shouldSample ? prev.pt4TableSamplesCount + 1 : prev.pt4TableSamplesCount,
+        lastSampledSyncAt: shouldSample ? syncStamp : prev.lastSampledSyncAt,
+        lastPt4Anchor: deltaHands > 0 ? currentAnchor : prevAnchor,
+      };
+    });
+  }, [baselineSummary, dbSummary.activeTablesLive, dbSummary.syncedAt]);
+
+  const liveMetrics = useMemo(
+    () => computeLiveSessionMetrics(liveSession, sessionNowMs),
+    [liveSession, sessionNowMs]
+  );
+
+  function handleToggleSessionTimer() {
+    const now = Date.now();
+    setSessionNowMs(now);
+
+    if (liveSession.isRunning) {
+      // Pausar: consolidar segundos acumulados
+      const elapsed = getElapsedSeconds(liveSession, now);
+      setLiveSession((prev) => ({
+        ...prev,
+        isRunning: false,
+        accumulatedSeconds: elapsed,
+        segmentStartedAtMs: null,
+      }));
+    } else {
+      // Iniciar / Reanudar: anclar PT4 actual y asegurar polling activo
+      const currentAnchor = extractPt4Anchor(baselineSummary);
+      const liveTables = dbSummary.activeTablesLive ?? baselineSummary.activeTablesLive ?? 0;
+      const syncStamp = dbSummary.syncedAt || baselineSummary.syncedAt || null;
+
+      setLiveSession((prev) => {
+        const shouldSampleNow =
+          currentAnchor !== null && liveTables > 0 && syncStamp !== prev.lastSampledSyncAt;
+        return {
+          ...prev,
+          isRunning: true,
+          startedAtIso: prev.startedAtIso || new Date(now).toISOString(),
+          segmentStartedAtMs: now,
+          lastPt4Anchor: currentAnchor ?? prev.lastPt4Anchor,
+          pt4TableSamplesSum: shouldSampleNow
+            ? prev.pt4TableSamplesSum + liveTables
+            : prev.pt4TableSamplesSum,
+          pt4TableSamplesCount: shouldSampleNow
+            ? prev.pt4TableSamplesCount + 1
+            : prev.pt4TableSamplesCount,
+          lastSampledSyncAt: shouldSampleNow ? syncStamp : prev.lastSampledSyncAt,
+        };
+      });
+
+      if (!isLiveActive) {
+        void refreshLiveStats().then((connected) => {
+          if (connected) setIsLiveActive(true);
+        });
+      } else {
+        void refreshLiveStats();
+      }
+    }
+  }
+
+  function handleResetSession() {
+    const currentAnchor = extractPt4Anchor(baselineSummary);
+    setLiveSession((prev) => ({
+      ...createInitialSessionState(prev.tableSpeed, prev.handsPerTableHour),
+      lastPt4Anchor: currentAnchor,
+    }));
+  }
+
+  function handleSetTableSpeed(speed: TableSpeedMode) {
+    setLiveSession((prev) => ({
+      ...prev,
+      tableSpeed: speed,
+      handsPerTableHour: getDefaultHandsPerTableHour(speed),
+    }));
+  }
+
+  function handleSetHandsPerTableHour(rate: number) {
+    const clamped = Math.max(30, Math.min(400, Math.round(rate)));
+    setLiveSession((prev) => ({
+      ...prev,
+      handsPerTableHour: clamped,
+    }));
+  }
+
+  function handleAdjustManualHands(delta: number) {
+    setLiveSession((prev) => {
+      const nextTotal = Math.max(0, prev.pt4Hands + prev.manualHandsOffset + delta);
+      return {
+        ...prev,
+        manualHandsOffset: nextTotal - prev.pt4Hands,
+      };
+    });
+  }
+
+  function handleSaveCurrentSession(options: {
+    bbWonOverride?: number | null;
+    gameQuality?: SessionQuality;
+    notes?: string;
+  }) {
+    const now = Date.now();
+    const metrics = computeLiveSessionMetrics(liveSession, now);
+    const hasPt4Bb = liveSession.pt4Hands > 0;
+    const resolvedBbWon =
+      options.bbWonOverride !== undefined
+        ? options.bbWonOverride
+        : hasPt4Bb
+        ? liveSession.pt4BbWon
+        : null;
+    const resolvedEvBbWon = hasPt4Bb ? liveSession.pt4EvBbWon : null;
+    const resolvedBb100 =
+      resolvedBbWon !== null && metrics.totalHands > 0
+        ? Number(((resolvedBbWon / metrics.totalHands) * 100).toFixed(1))
+        : null;
+    const resolvedEvBb100 =
+      resolvedEvBbWon !== null && metrics.totalHands > 0
+        ? Number(((resolvedEvBbWon / metrics.totalHands) * 100).toFixed(1))
+        : null;
+
+    const source: SavedSessionRecord["source"] = isLivePt4Source(baselineSummary.source)
+      ? baselineSummary.source
+      : "MANUAL";
+
+    const avgTables =
+      metrics.paceAvgTables > 0
+        ? metrics.paceAvgTables
+        : metrics.pt4AvgTables ?? 0;
+
+    const newRecord: SavedSessionRecord = {
+      id: `sess-${now}`,
+      startedAtIso: liveSession.startedAtIso || new Date(now - metrics.elapsedSeconds * 1000).toISOString(),
+      endedAtIso: new Date(now).toISOString(),
+      durationSeconds: Math.max(1, metrics.elapsedSeconds),
+      hands: metrics.totalHands,
+      handsPerHour: metrics.handsPerHour,
+      avgTables,
+      paceAvgTables: metrics.paceAvgTables,
+      pt4AvgTables: metrics.pt4AvgTables,
+      tableSpeed: liveSession.tableSpeed,
+      handsPerTableHour: liveSession.handsPerTableHour,
+      bbWon: resolvedBbWon,
+      evBbWon: resolvedEvBbWon,
+      bb100: resolvedBb100,
+      evBb100: resolvedEvBb100,
+      netWonUsd: hasPt4Bb ? liveSession.pt4NetWonUsd : null,
+      source,
+      gameQuality: options.gameQuality,
+      notes: options.notes?.trim() || undefined,
+    };
+
+    const nextHistory = [newRecord, ...sessionHistory];
+    setSessionHistory(nextHistory);
+    persistSessionHistory(nextHistory);
+    handleResetSession();
+    return newRecord;
+  }
+
+  function handleAddManualHistoryRecord(record: SavedSessionRecord) {
+    const nextHistory = [record, ...sessionHistory];
+    setSessionHistory(nextHistory);
+    persistSessionHistory(nextHistory);
+  }
+
+  function handleDeleteHistoryRecord(id: string) {
+    const nextHistory = sessionHistory.filter((r) => r.id !== id);
+    setSessionHistory(nextHistory);
+    persistSessionHistory(nextHistory);
+  }
 
   function saveOverrides(next: Record<string, RangeOverride>) {
     setOverrides(next);
@@ -433,14 +718,22 @@ export default function HomePage() {
 
               <button
                 onClick={() => selectTab("WARMUP")}
-                className={`w-full px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-2.5 ${
+                className={`w-full px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between gap-2 ${
                   activeTab === "WARMUP"
                     ? "bg-slate-800 text-white font-semibold"
                     : "text-slate-400 hover:text-white hover:bg-slate-900"
                 }`}
               >
-                <Timer className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Sesión & Reloj</span>
+                <span className="flex items-center gap-2.5">
+                  <Timer className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Sesión & Reloj</span>
+                </span>
+                {liveSession.isRunning && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono text-[10px] tabular-nums flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    {formatClock(liveMetrics.elapsedSeconds).compact}
+                  </span>
+                )}
               </button>
 
               <button
@@ -607,10 +900,27 @@ export default function HomePage() {
             <WarmupRoutine
               dbSummary={dbSummary}
               onOpenDbModal={() => setIsDbModalOpen(true)}
+              liveSession={liveSession}
+              liveMetrics={liveMetrics}
+              sessionHistory={sessionHistory}
+              onToggleTimer={handleToggleSessionTimer}
+              onResetSession={handleResetSession}
+              onSetTableSpeed={handleSetTableSpeed}
+              onSetHandsPerTableHour={handleSetHandsPerTableHour}
+              onAdjustManualHands={handleAdjustManualHands}
+              onSaveSession={handleSaveCurrentSession}
+              onAddManualSession={handleAddManualHistoryRecord}
+              onDeleteSession={handleDeleteHistoryRecord}
+              onManualRefreshPt4={() => {
+                void refreshLiveStats();
+              }}
+              isRefreshingPt4={isRefreshing}
             />
           )}
 
-          {activeTab === "COOLDOWN" && <SessionCooldown />}
+          {activeTab === "COOLDOWN" && (
+            <SessionCooldown latestTrackedSession={sessionHistory[0] || null} />
+          )}
 
           {activeTab === "HAND_ANALYSIS" && <HandAnalysisLab />}
 

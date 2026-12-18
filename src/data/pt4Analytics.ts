@@ -44,6 +44,8 @@ export interface Pt4DatabaseSummary {
   stakeLabel: string;
   totalHands: number;
   netWonUsd: number;
+  totalBbWon?: number;
+  totalEvBbWon?: number;
   bb100: number;
   evBb100: number;
   globalVpip: number;

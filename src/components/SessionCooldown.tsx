@@ -3,14 +3,15 @@
 import React, { useState, useEffect } from "react";
 import {
   CheckCircle,
-  AlertTriangle,
   History,
   Trash2,
   Save,
   Smile,
   Meh,
   Frown,
+  Timer,
 } from "lucide-react";
+import { SavedSessionRecord } from "@/lib/sessionTracker";
 
 export interface CooldownRecord {
   id: string;
@@ -19,12 +20,21 @@ export interface CooldownRecord {
   respectedPlan: boolean;
   bbResult: number;
   durationMinutes: number;
+  hands?: number;
+  handsPerHour?: number;
+  avgTables?: number;
   notes: string;
 }
 
 const STORAGE_KEY = "ist-coach-cooldown-history-v1";
 
-export default function SessionCooldown() {
+interface SessionCooldownProps {
+  latestTrackedSession?: SavedSessionRecord | null;
+}
+
+export default function SessionCooldown({
+  latestTrackedSession = null,
+}: SessionCooldownProps) {
   const [history, setHistory] = useState<CooldownRecord[]>([]);
 
   // Formulario actual
@@ -32,8 +42,29 @@ export default function SessionCooldown() {
   const [respectedPlan, setRespectedPlan] = useState<boolean>(true);
   const [bbResult, setBbResult] = useState<number | "">("");
   const [durationMinutes, setDurationMinutes] = useState<number>(60);
+  const [linkedStats, setLinkedStats] = useState<{
+    hands: number;
+    handsPerHour: number;
+    avgTables: number;
+  } | null>(null);
   const [notes, setNotes] = useState<string>("");
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
+
+  function importLatestSession() {
+    if (!latestTrackedSession) return;
+    setDurationMinutes(Math.max(1, Math.round(latestTrackedSession.durationSeconds / 60)));
+    if (latestTrackedSession.bbWon !== null) {
+      setBbResult(Number(latestTrackedSession.bbWon.toFixed(1)));
+    }
+    if (latestTrackedSession.gameQuality) {
+      setGameQuality(latestTrackedSession.gameQuality);
+    }
+    setLinkedStats({
+      hands: latestTrackedSession.hands,
+      handsPerHour: latestTrackedSession.handsPerHour,
+      avgTables: latestTrackedSession.avgTables,
+    });
+  }
 
   useEffect(() => {
     try {
@@ -62,6 +93,13 @@ export default function SessionCooldown() {
       respectedPlan,
       bbResult: typeof bbResult === "number" ? bbResult : 0,
       durationMinutes,
+      ...(linkedStats
+        ? {
+            hands: linkedStats.hands,
+            handsPerHour: linkedStats.handsPerHour,
+            avgTables: linkedStats.avgTables,
+          }
+        : {}),
       notes: notes.trim(),
     };
 
@@ -77,6 +115,7 @@ export default function SessionCooldown() {
     setTimeout(() => setSavedSuccess(false), 2500);
     setNotes("");
     setBbResult("");
+    setLinkedStats(null);
   }
 
   function deleteRecord(id: string) {
@@ -110,6 +149,37 @@ export default function SessionCooldown() {
               </span>
             )}
           </div>
+
+          {latestTrackedSession && (
+            <button
+              type="button"
+              onClick={importLatestSession}
+              className="w-full px-3 py-2 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 text-[11px] flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="flex items-center gap-1.5 font-medium">
+                <Timer className="w-3.5 h-3.5" />
+                Cargar última sesión del reloj ({latestTrackedSession.hands} manos ·{" "}
+                {latestTrackedSession.avgTables} mesas)
+              </span>
+              <span className="font-semibold underline">Importar</span>
+            </button>
+          )}
+
+          {linkedStats && (
+            <div className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 font-mono flex items-center justify-between">
+              <span>
+                {linkedStats.hands} manos · {linkedStats.handsPerHour} h/hr ·{" "}
+                {linkedStats.avgTables} mesas prom.
+              </span>
+              <button
+                type="button"
+                onClick={() => setLinkedStats(null)}
+                className="text-slate-500 hover:text-slate-300 text-[10px] font-sans"
+              >
+                Quitar
+              </button>
+            </div>
+          )}
 
           {/* Calidad de Juego */}
           <div>
@@ -271,6 +341,14 @@ export default function SessionCooldown() {
                       <span className="text-slate-400 text-[11px]">{rec.date}</span>
                       <span className="text-slate-600">·</span>
                       <span className="text-slate-400 text-[11px]">{rec.durationMinutes} min</span>
+                      {typeof rec.hands === "number" && (
+                        <>
+                          <span className="text-slate-600">·</span>
+                          <span className="text-indigo-300 font-mono text-[11px]">
+                            {rec.hands}m · {rec.handsPerHour ?? 0} h/hr · {rec.avgTables ?? 0} mesas
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">
