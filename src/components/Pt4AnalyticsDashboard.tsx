@@ -123,9 +123,24 @@ export default function Pt4AnalyticsDashboard({
     BB: "BB_VS_BTN",
   };
 
+  const [selectedSpotCategory, setSelectedSpotCategory] = useState<string>("ALL");
+
   // Spots reales consultados directamente en PostgreSQL / Supabase con filtros exactos de PT4
   const customSpots: SpotStat[] = currentSummary.spots || [];
   const baselineSpots: SpotStat[] = baselineSummary.spots || [];
+
+  const spotCategories = Array.from(new Set(customSpots.map((s) => s.category)));
+  const visibleSpots =
+    selectedSpotCategory === "ALL"
+      ? customSpots
+      : customSpots.filter((s) => s.category === selectedSpotCategory);
+
+  const spotsWithTarget = customSpots.filter(
+    (s) => typeof s.expectedBb100 === "number" && s.hands > 0
+  );
+  const spotsOnTargetCount = spotsWithTarget.filter(
+    (s) => s.evBb100 >= (s.expectedBb100 as number)
+  ).length;
 
   function applyPreset(preset: SampleFilterPreset) {
     if (preset === "CUSTOM_DATE") {
@@ -547,11 +562,20 @@ export default function Pt4AnalyticsDashboard({
             {customSpots.length} {customSpots.length === 1 ? "spot" : "spots"}
           </div>
           <div className="mt-2 text-xs text-slate-400">
-            {(
-              customSpots.find((s) => s.id === "ROLL_TOTAL")?.hands ??
-              customSpots.reduce((acc, s) => acc + s.hands, 0)
-            ).toLocaleString()}{" "}
-            manos en Pozos Rolleados
+            {spotsWithTarget.length > 0 ? (
+              <>
+                <span className="text-emerald-300 font-semibold">
+                  {spotsOnTargetCount}/{spotsWithTarget.length}
+                </span>{" "}
+                en objetivo EV ·{" "}
+                <span className="text-rose-300 font-semibold">
+                  {spotsWithTarget.length - spotsOnTargetCount}
+                </span>{" "}
+                por mejorar
+              </>
+            ) : (
+              "Sin objetivos evaluados aún"
+            )}
           </div>
         </div>
       </div>
@@ -565,7 +589,7 @@ export default function Pt4AnalyticsDashboard({
               Spots Personalizados (Filtros Exactos PT4)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Calculados directamente desde PostgreSQL con tus filtros exactos de PokerTracker 4 (sin estimaciones).
+              Calculados directamente desde PostgreSQL con filtros exactos de PokerTracker 4 y comparados contra tu objetivo óptimo en EV bb/100.
             </p>
           </div>
           <button
@@ -575,6 +599,36 @@ export default function Pt4AnalyticsDashboard({
             Entrenar en Sala de Estudio
           </button>
         </div>
+
+        {spotCategories.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 mb-4">
+            <button
+              type="button"
+              onClick={() => setSelectedSpotCategory("ALL")}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                selectedSpotCategory === "ALL"
+                  ? "bg-slate-800 text-white border-slate-600"
+                  : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+              }`}
+            >
+              Todos ({customSpots.length})
+            </button>
+            {spotCategories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedSpotCategory(cat)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                  selectedSpotCategory === cat
+                    ? "bg-indigo-500/20 text-indigo-200 border-indigo-500/40"
+                    : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        )}
 
         {customSpots.length === 0 ? (
           <div className="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400">
@@ -590,19 +644,37 @@ export default function Pt4AnalyticsDashboard({
                 <th className="py-3 px-3">Ganancia</th>
                 <th className="py-3 px-3">bb/100</th>
                 <th className="py-3 px-3">EV bb/100</th>
+                <th className="py-3 px-3">Objetivo (EV)</th>
                 <th className="py-3 px-3">C-Bet F / T</th>
                 <th className="py-3 px-3">WTSD / W$SD / WWSF</th>
                 <th className="py-3 px-3 text-right">Estrategia</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
-              {customSpots.map((spot) => {
+              {visibleSpots.map((spot) => {
                 const baseSpot = baselineSpots.find((b) => b.id === spot.id);
                 const deltaBb =
                   comparison.isFiltered && baseSpot
                     ? Number((spot.bb100 - baseSpot.bb100).toFixed(1))
                     : 0;
                 const isPositive = spot.bb100 >= 0;
+                const isRollSubRow =
+                  spot.id === "ROLL_IP" ||
+                  spot.id === "ROLL_OOP" ||
+                  spot.id === "ROLL_MIDDLE" ||
+                  spot.id === "ROLL_PF_FOLD";
+                const hasTarget = typeof spot.expectedBb100 === "number";
+                const evGap = hasTarget
+                  ? Number((spot.evBb100 - (spot.expectedBb100 as number)).toFixed(1))
+                  : null;
+                const categoryPillClass =
+                  spot.category === "Pozos Rolleados"
+                    ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                    : spot.category === "Defensa & SRP"
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                    : spot.category === "3-Bet Pots"
+                    ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
+                    : "bg-amber-500/15 text-amber-300 border-amber-500/30";
 
                 return (
                   <tr
@@ -614,18 +686,18 @@ export default function Pt4AnalyticsDashboard({
                     <td className="py-3.5 px-3">
                       <span
                         className={`block ${
-                          spot.id === "ROLL_TOTAL"
-                            ? "font-bold text-white"
-                            : "font-medium text-slate-200 pl-3"
+                          isRollSubRow
+                            ? "font-medium text-slate-200 pl-3"
+                            : "font-bold text-white"
                         }`}
                         title={spot.filterDescription}
                       >
-                        {spot.id === "ROLL_TOTAL" ? spot.name : `↳ ${spot.name}`}
+                        {isRollSubRow ? `↳ ${spot.name}` : spot.name}
                       </span>
                       {spot.filterDescription && (
                         <span
                           className={`text-[10px] text-slate-500 block max-w-md truncate mt-0.5 ${
-                            spot.id === "ROLL_TOTAL" ? "" : "pl-3"
+                            isRollSubRow ? "pl-3" : ""
                           }`}
                         >
                           {spot.filterDescription}
@@ -633,7 +705,9 @@ export default function Pt4AnalyticsDashboard({
                       )}
                     </td>
                     <td className="py-3.5 px-3">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold border bg-cyan-500/15 text-cyan-300 border-cyan-500/30 whitespace-nowrap">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${categoryPillClass}`}
+                      >
                         {spot.category}
                       </span>
                     </td>
@@ -669,6 +743,32 @@ export default function Pt4AnalyticsDashboard({
                     </td>
                     <td className="py-3.5 px-3 font-mono font-semibold text-slate-200">
                       {spot.evBb100 > 0 ? `+${spot.evBb100.toFixed(2)}` : spot.evBb100.toFixed(2)}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono whitespace-nowrap">
+                      {hasTarget ? (
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-slate-300 font-semibold">
+                            {(spot.expectedBb100 as number) > 0
+                              ? `+${spot.expectedBb100}`
+                              : spot.expectedBb100}
+                          </span>
+                          {spot.hands > 0 && evGap !== null && (
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                evGap >= 0
+                                  ? "text-emerald-400"
+                                  : evGap >= -35
+                                  ? "text-amber-300"
+                                  : "text-rose-400"
+                              }`}
+                            >
+                              {evGap >= 0 ? `✓ +${evGap}` : `${evGap}`} vs obj
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-3 font-mono text-slate-200 whitespace-nowrap">
                       {spot.id === "ROLL_PF_FOLD" ? (

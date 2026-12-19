@@ -295,6 +295,7 @@ const BASE_ROLL_CLAUSE = `
 `;
 
 const CUSTOM_SPOTS = [
+  // Pozos Rolleados
   {
     id: "ROLL_TOTAL",
     name: "Roll Total (incl. Folds PF)",
@@ -311,6 +312,7 @@ const CUSTOM_SPOTS = [
     whereClause: `${BASE_ROLL_CLAUSE} AND s.flg_f_saw AND s.flg_f_has_position`,
     filterDescription:
       "Iso-Raise vs Limpers sin 3-bet · Vio Flop en Posición (IP)",
+    expectedBb100: 350,
     linkedPreflopScenarioId: "BTN_RFI",
   },
   {
@@ -320,6 +322,7 @@ const CUSTOM_SPOTS = [
     whereClause: `${BASE_ROLL_CLAUSE} AND s.flg_f_saw AND s.flg_f_first`,
     filterDescription:
       "Iso-Raise vs Limpers sin 3-bet · Vio Flop primero en hablar vs todos (OOP)",
+    expectedBb100: 250,
     linkedPreflopScenarioId: "SB_VS_BTN",
   },
   {
@@ -339,6 +342,90 @@ const CUSTOM_SPOTS = [
     filterDescription:
       "Iso-Raise vs Limpers sin 3-bet · Todos los rivales foldearon preflop",
     linkedPreflopScenarioId: "BTN_RFI",
+  },
+
+  // Defensa & Single Raised Pots
+  {
+    id: "BB_DEFEND_OOP",
+    name: "BB Defend - OOP",
+    category: "Defensa & SRP",
+    whereClause: `s.position = 8 AND s.flg_p_3bet_opp AND s.cnt_p_call > 0 AND s.cnt_p_raise = 0 AND s.flg_f_saw AND s.flg_f_first`,
+    filterDescription:
+      "Call desde BB vs Open Raise (sin 3-bet) · Vio Flop OOP (excluye BB vs SB)",
+    expectedBb100: -40,
+    linkedPreflopScenarioId: "BB_VS_BTN",
+  },
+  {
+    id: "BU_UO_NO_3BET_FLOP",
+    name: "BU UO No 3bet & Saw Flop",
+    category: "Defensa & SRP",
+    whereClause: `s.position = 0 AND s.flg_p_open AND NOT COALESCE(s.flg_p_3bet_def_opp, false) AND s.flg_f_saw`,
+    filterDescription:
+      "Open Raise (RFI) en BTN sin enfrentar 3-bet · Vio Flop en SRP IP",
+    expectedBb100: 120,
+    linkedPreflopScenarioId: "BTN_RFI",
+  },
+
+  // 3-Bet Pots (Agresor & Defensa)
+  {
+    id: "THREEBET_BU",
+    name: "3-Bet BU",
+    category: "3-Bet Pots",
+    whereClause: `s.position = 0 AND s.flg_p_3bet AND NOT COALESCE(s.flg_p_4bet_def_opp, false)`,
+    filterDescription:
+      "3-Bet desde BTN sin enfrentar 4-bet (incluye folds preflop y postflop IP)",
+    expectedBb100: 400,
+    linkedPreflopScenarioId: "BTN_VS_CO",
+  },
+  {
+    id: "THREEBET_OOP",
+    name: "3-Bet OOP",
+    category: "3-Bet Pots",
+    whereClause: `s.flg_p_3bet AND NOT COALESCE(s.flg_p_4bet_def_opp, false) AND ((s.flg_f_saw AND s.flg_f_first) OR (NOT s.flg_f_saw AND s.position IN (8, 9)))`,
+    filterDescription:
+      "3-Bet desde SB/BB Fuera de Posición sin enfrentar 4-bet (folds PF + flop OOP)",
+    expectedBb100: 350,
+    linkedPreflopScenarioId: "SB_VS_BTN",
+  },
+  {
+    id: "BU_UO_CALL_3BET",
+    name: "BU UO Call 3-Bet",
+    category: "3-Bet Pots",
+    whereClause: `s.position = 0 AND s.flg_p_open AND s.flg_p_3bet_def_opp AND s.enum_p_3bet_action = 'C'`,
+    filterDescription:
+      "Open Raise en BTN y Call al 3-Bet (defensa IP en 3-bet pot)",
+    expectedBb100: -100,
+    linkedPreflopScenarioId: "BTN_VS_BB_3BET",
+  },
+  {
+    id: "SB_UO_CALL_3BET",
+    name: "SB UO Call 3-Bet",
+    category: "3-Bet Pots",
+    whereClause: `s.position = 9 AND s.flg_p_open AND s.flg_p_3bet_def_opp AND s.enum_p_3bet_action = 'C'`,
+    filterDescription:
+      "Open Raise en SB y Call al 3-Bet de BB (defensa OOP en 3-bet pot)",
+    expectedBb100: -150,
+    linkedPreflopScenarioId: "SB_RFI",
+  },
+
+  // Tamaño de Pozo (Postflop)
+  {
+    id: "POT_LT_30BB",
+    name: "Pozos < 30bb",
+    category: "Tamaño de Pozo",
+    whereClause: `s.flg_f_saw AND s.pot_bb < 30`,
+    filterDescription:
+      "Manos que vieron flop con pozo final menor a 30bb (control de botes chicos / redline)",
+    expectedBb100: 0,
+  },
+  {
+    id: "POT_GE_30BB",
+    name: "Pozos >= 30bb",
+    category: "Tamaño de Pozo",
+    whereClause: `s.flg_f_saw AND s.pot_bb >= 30`,
+    filterDescription:
+      "Manos que vieron flop con pozo final de 30bb o más (extracción de valor en botes grandes)",
+    expectedBb100: 120,
   },
 ];
 
@@ -368,10 +455,17 @@ function buildSpotsSql(filterClause) {
     WITH base AS (
       SELECT
         s.id_hand,
+        s.position,
+        s.flg_p_open,
         s.flg_p_first_raise,
         s.cnt_p_face_limpers,
+        s.flg_p_3bet,
+        s.flg_p_3bet_opp,
         s.flg_p_3bet_def_opp,
-        s.flg_p_4bet_opp,
+        s.enum_p_3bet_action,
+        s.flg_p_4bet_def_opp,
+        s.cnt_p_call,
+        s.cnt_p_raise,
         s.flg_f_saw,
         s.flg_f_has_position,
         s.flg_f_first,
@@ -382,12 +476,14 @@ function buildSpotsSql(filterClause) {
         s.flg_showdown,
         s.flg_won_hand,
         s.amt_won,
+        CASE WHEN l.amt_bb > 0 THEN (h.amt_pot / l.amt_bb) ELSE 0 END AS pot_bb,
         CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END AS bb_won,
         CASE WHEN l.amt_bb > 0 THEN (COALESCE(s.amt_expected_won, s.amt_won) / l.amt_bb) ELSE 0 END AS ev_bb_won
       FROM cash_hand_player_statistics s
+      JOIN cash_hand_summary h ON h.id_hand = s.id_hand
       LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
       WHERE s.id_player = $1 ${filterClause}
-        AND (${BASE_ROLL_CLAUSE})
+        AND (s.flg_f_saw OR s.flg_p_first_raise OR s.flg_p_3bet OR s.flg_p_open)
     )
     ${parts}
   `;
@@ -423,6 +519,7 @@ function formatSpotRows(rows) {
       wsd: pct(wsdCnt, wtsdCnt),
       wwsf: pct(wwsfCnt, sawFlop),
       filterDescription: def.filterDescription,
+      expectedBb100: def.expectedBb100,
       linkedPreflopScenarioId: def.linkedPreflopScenarioId,
       linkedPostflopSpotId: def.linkedPostflopSpotId,
     };
