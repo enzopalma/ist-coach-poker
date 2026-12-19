@@ -124,6 +124,7 @@ export default function Pt4AnalyticsDashboard({
   };
 
   const [selectedSpotCategory, setSelectedSpotCategory] = useState<string>("ALL");
+  const [spotMetricMode, setSpotMetricMode] = useState<"EV" | "REAL">("EV");
 
   // Spots reales consultados directamente en PostgreSQL / Supabase con filtros exactos de PT4
   const customSpots: SpotStat[] = currentSummary.spots || [];
@@ -138,9 +139,10 @@ export default function Pt4AnalyticsDashboard({
   const spotsWithTarget = customSpots.filter(
     (s) => typeof s.expectedBb100 === "number" && s.hands > 0
   );
-  const spotsOnTargetCount = spotsWithTarget.filter(
-    (s) => s.evBb100 >= (s.expectedBb100 as number)
-  ).length;
+  const spotsOnTargetCount = spotsWithTarget.filter((s) => {
+    const val = spotMetricMode === "EV" ? s.evBb100 : s.bb100;
+    return val >= (s.expectedBb100 as number);
+  }).length;
 
   function applyPreset(preset: SampleFilterPreset) {
     if (preset === "CUSTOM_DATE") {
@@ -600,35 +602,65 @@ export default function Pt4AnalyticsDashboard({
           </button>
         </div>
 
-        {spotCategories.length > 1 && (
-          <div className="flex flex-wrap items-center gap-1.5 mb-4">
-            <button
-              type="button"
-              onClick={() => setSelectedSpotCategory("ALL")}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                selectedSpotCategory === "ALL"
-                  ? "bg-slate-800 text-white border-slate-600"
-                  : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
-              }`}
-            >
-              Todos ({customSpots.length})
-            </button>
-            {spotCategories.map((cat) => (
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          {spotCategories.length > 1 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
-                key={cat}
                 type="button"
-                onClick={() => setSelectedSpotCategory(cat)}
+                onClick={() => setSelectedSpotCategory("ALL")}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                  selectedSpotCategory === cat
-                    ? "bg-indigo-500/20 text-indigo-200 border-indigo-500/40"
+                  selectedSpotCategory === "ALL"
+                    ? "bg-slate-800 text-white border-slate-600"
                     : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
                 }`}
               >
-                {cat}
+                Todos ({customSpots.length})
               </button>
-            ))}
+              {spotCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedSpotCategory(cat)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                    selectedSpotCategory === cat
+                      ? "bg-indigo-500/20 text-indigo-200 border-indigo-500/40"
+                      : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div />
+          )}
+
+          {/* Selector de métrica Actual: EV bb/100 vs Real bb/100 */}
+          <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setSpotMetricMode("EV")}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                spotMetricMode === "EV"
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              EV bb/100
+            </button>
+            <button
+              type="button"
+              onClick={() => setSpotMetricMode("REAL")}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                spotMetricMode === "REAL"
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Real bb/100
+            </button>
           </div>
-        )}
+        </div>
 
         {customSpots.length === 0 ? (
           <div className="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400">
@@ -639,34 +671,48 @@ export default function Pt4AnalyticsDashboard({
             <thead>
               <tr className="border-b border-slate-800 text-slate-400 text-[11px]">
                 <th className="py-3 px-3">Spot</th>
-                <th className="py-3 px-3">Categoría</th>
-                <th className="py-3 px-3">Manos</th>
-                <th className="py-3 px-3">Ganancia</th>
-                <th className="py-3 px-3">bb/100</th>
-                <th className="py-3 px-3">EV bb/100</th>
-                <th className="py-3 px-3">Objetivo (EV)</th>
-                <th className="py-3 px-3">C-Bet F / T</th>
-                <th className="py-3 px-3">WTSD / W$SD / WWSF</th>
-                <th className="py-3 px-3 text-right">Estrategia</th>
+                <th className="py-3 px-3 text-right">Frecuencia</th>
+                <th className="py-3 px-3 text-right">Manos</th>
+                <th className="py-3 px-3 text-right">Actual bb/100</th>
+                <th className="py-3 px-3 text-right">Óptimo bb/100</th>
+                <th className="py-3 px-3 text-right">Diferencia</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {visibleSpots.map((spot) => {
                 const baseSpot = baselineSpots.find((b) => b.id === spot.id);
-                const deltaBb =
+                const actualVal = spotMetricMode === "EV" ? spot.evBb100 : spot.bb100;
+                const secondaryVal = spotMetricMode === "EV" ? spot.bb100 : spot.evBb100;
+                const secondaryLabel = spotMetricMode === "EV" ? "Real" : "EV";
+                const baseVal = baseSpot
+                  ? spotMetricMode === "EV"
+                    ? baseSpot.evBb100
+                    : baseSpot.bb100
+                  : 0;
+                const deltaSample =
                   comparison.isFiltered && baseSpot
-                    ? Number((spot.bb100 - baseSpot.bb100).toFixed(1))
+                    ? Number((actualVal - baseVal).toFixed(1))
                     : 0;
-                const isPositive = spot.bb100 >= 0;
+
+                const freqPct =
+                  currentSummary.totalHands > 0
+                    ? (spot.hands / currentSummary.totalHands) * 100
+                    : 0;
+
                 const isRollSubRow =
                   spot.id === "ROLL_IP" ||
                   spot.id === "ROLL_OOP" ||
                   spot.id === "ROLL_MIDDLE" ||
                   spot.id === "ROLL_PF_FOLD";
                 const hasTarget = typeof spot.expectedBb100 === "number";
-                const evGap = hasTarget
-                  ? Number((spot.evBb100 - (spot.expectedBb100 as number)).toFixed(1))
+                const diff = hasTarget
+                  ? Number((actualVal - (spot.expectedBb100 as number)).toFixed(2))
                   : null;
+                const globalImpact =
+                  diff !== null && freqPct > 0
+                    ? Number(((freqPct / 100) * diff).toFixed(2))
+                    : null;
+
                 const categoryPillClass =
                   spot.category === "Pozos Rolleados"
                     ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
@@ -683,20 +729,30 @@ export default function Pt4AnalyticsDashboard({
                       spot.id === "ROLL_TOTAL" ? "bg-cyan-950/20" : ""
                     }`}
                   >
+                    {/* 1. Spot */}
                     <td className="py-3.5 px-3">
-                      <span
-                        className={`block ${
-                          isRollSubRow
-                            ? "font-medium text-slate-200 pl-3"
-                            : "font-bold text-white"
-                        }`}
-                        title={spot.filterDescription}
+                      <div
+                        className={`flex items-center gap-2 ${isRollSubRow ? "pl-3" : ""}`}
                       >
-                        {isRollSubRow ? `↳ ${spot.name}` : spot.name}
-                      </span>
+                        <span
+                          className={
+                            isRollSubRow
+                              ? "font-medium text-slate-200"
+                              : "font-bold text-white"
+                          }
+                          title={spot.filterDescription}
+                        >
+                          {isRollSubRow ? `↳ ${spot.name}` : spot.name}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border whitespace-nowrap ${categoryPillClass}`}
+                        >
+                          {spot.category}
+                        </span>
+                      </div>
                       {spot.filterDescription && (
                         <span
-                          className={`text-[10px] text-slate-500 block max-w-md truncate mt-0.5 ${
+                          className={`text-[10px] text-slate-500 block max-w-lg truncate mt-0.5 ${
                             isRollSubRow ? "pl-3" : ""
                           }`}
                         >
@@ -704,109 +760,89 @@ export default function Pt4AnalyticsDashboard({
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 px-3">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${categoryPillClass}`}
-                      >
-                        {spot.category}
-                      </span>
+
+                    {/* 2. Frecuencia */}
+                    <td className="py-3.5 px-3 text-right font-mono text-slate-300 whitespace-nowrap">
+                      {freqPct.toFixed(2)}%
                     </td>
-                    <td className="py-3.5 px-3 text-slate-200 font-semibold font-mono">
+
+                    {/* 3. Manos */}
+                    <td className="py-3.5 px-3 text-right font-mono font-semibold text-slate-200 whitespace-nowrap">
                       {spot.hands.toLocaleString()}
                     </td>
-                    <td className="py-3.5 px-3 font-mono font-semibold">
-                      <span className={spot.netWonUsd >= 0 ? "text-emerald-400" : "text-rose-400"}>
-                        {spot.netWonUsd >= 0
-                          ? `+$${spot.netWonUsd.toLocaleString()}`
-                          : `-$${Math.abs(spot.netWonUsd).toLocaleString()}`}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`font-bold font-mono ${
-                            isPositive ? "text-emerald-400" : "text-rose-400"
-                          }`}
-                        >
-                          {spot.bb100 > 0 ? `+${spot.bb100.toFixed(2)}` : spot.bb100.toFixed(2)}
-                        </span>
-                        {comparison.isFiltered && deltaBb !== 0 && (
+
+                    {/* 4. Actual bb/100 */}
+                    <td className="py-3.5 px-3 text-right font-mono whitespace-nowrap">
+                      <div className="flex flex-col items-end">
+                        <div className="flex items-center gap-1.5">
                           <span
-                            className={`text-[10px] font-semibold ${
-                              deltaBb > 0 ? "text-emerald-400" : "text-rose-400"
+                            className={`font-bold ${
+                              actualVal >= 0 ? "text-emerald-400" : "text-rose-400"
                             }`}
                           >
-                            ({deltaBb > 0 ? `+${deltaBb}` : deltaBb})
+                            {actualVal > 0 ? `+${actualVal.toFixed(2)}` : actualVal.toFixed(2)}
                           </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-3 font-mono font-semibold text-slate-200">
-                      {spot.evBb100 > 0 ? `+${spot.evBb100.toFixed(2)}` : spot.evBb100.toFixed(2)}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono whitespace-nowrap">
-                      {hasTarget ? (
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-slate-300 font-semibold">
-                            {(spot.expectedBb100 as number) > 0
-                              ? `+${spot.expectedBb100}`
-                              : spot.expectedBb100}
-                          </span>
-                          {spot.hands > 0 && evGap !== null && (
+                          {comparison.isFiltered && deltaSample !== 0 && (
                             <span
                               className={`text-[10px] font-semibold ${
-                                evGap >= 0
-                                  ? "text-emerald-400"
-                                  : evGap >= -35
-                                  ? "text-amber-300"
-                                  : "text-rose-400"
+                                deltaSample > 0 ? "text-emerald-400" : "text-rose-400"
                               }`}
                             >
-                              {evGap >= 0 ? `✓ +${evGap}` : `${evGap}`} vs obj
+                              ({deltaSample > 0 ? `+${deltaSample}` : deltaSample})
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-500">
+                          {secondaryLabel}:{" "}
+                          {secondaryVal > 0
+                            ? `+${secondaryVal.toFixed(2)}`
+                            : secondaryVal.toFixed(2)}
+                        </span>
+                      </div>
+                    </td>
+
+                    {/* 5. Óptimo bb/100 */}
+                    <td className="py-3.5 px-3 text-right font-mono font-semibold text-slate-300 whitespace-nowrap">
+                      {hasTarget ? (
+                        (spot.expectedBb100 as number) > 0 ? (
+                          `+${spot.expectedBb100}`
+                        ) : (
+                          spot.expectedBb100
+                        )
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
+                    </td>
+
+                    {/* 6. Diferencia */}
+                    <td className="py-3.5 px-3 text-right font-mono whitespace-nowrap">
+                      {hasTarget && spot.hands > 0 && diff !== null ? (
+                        <div className="flex flex-col items-end">
+                          <span
+                            className={`font-bold ${
+                              diff >= 0
+                                ? "text-emerald-400"
+                                : diff >= -35
+                                ? "text-amber-300"
+                                : "text-rose-400"
+                            }`}
+                          >
+                            {diff > 0 ? `+${diff.toFixed(2)}` : diff.toFixed(2)}
+                          </span>
+                          {globalImpact !== null && (
+                            <span
+                              className="text-[10px] text-slate-500"
+                              title="Impacto ponderado por frecuencia sobre tu winrate global"
+                            >
+                              {globalImpact > 0
+                                ? `+${globalImpact.toFixed(2)}`
+                                : globalImpact.toFixed(2)}{" "}
+                              bb/100 global
                             </span>
                           )}
                         </div>
                       ) : (
                         <span className="text-slate-600">—</span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono text-slate-200 whitespace-nowrap">
-                      {spot.id === "ROLL_PF_FOLD" ? (
-                        <span className="text-slate-500">—</span>
-                      ) : (
-                        <>
-                          {spot.cbetFlop}% <span className="text-slate-500">/</span> {spot.cbetTurn}%
-                        </>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono text-slate-200 whitespace-nowrap">
-                      {spot.id === "ROLL_PF_FOLD" ? (
-                        <span className="text-slate-500">—</span>
-                      ) : (
-                        <>
-                          {spot.wtsd}% <span className="text-slate-500">/</span> {spot.wsd}%{" "}
-                          <span className="text-slate-500">/</span> {spot.wwsf}%
-                        </>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 text-right">
-                      {spot.linkedPreflopScenarioId && (
-                        <button
-                          onClick={() =>
-                            onOpenPreflopScenario(spot.linkedPreflopScenarioId!)
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white border border-slate-700 font-medium transition-all"
-                        >
-                          Ver Rango
-                        </button>
-                      )}
-                      {spot.linkedPostflopSpotId && (
-                        <button
-                          onClick={() => onOpenPostflopSpot(spot.linkedPostflopSpotId!)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white border border-slate-700 font-medium transition-all"
-                        >
-                          Ver Postflop
-                        </button>
                       )}
                     </td>
                   </tr>
