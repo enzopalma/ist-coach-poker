@@ -6,6 +6,7 @@ import {
   Pt4DatabaseSummary,
   SampleFilterPreset,
   SampleFilterState,
+  SPOT_OPTIMAL_FREQ_RANGES,
   SpotStat,
 } from "@/data/pt4Analytics";
 
@@ -558,6 +559,7 @@ function formatSpotRows(rows: Record<string, unknown>[]): SpotStat[] {
       wwsf: pct(wwsfCnt, sawFlop),
       filterDescription: def.filterDescription,
       expectedBb100: def.expectedBb100,
+      expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES[def.id],
       linkedPreflopScenarioId: def.linkedPreflopScenarioId,
       linkedPostflopSpotId: def.linkedPostflopSpotId,
     };

@@ -33,9 +33,27 @@ export interface SpotStat {
   wwsf: number;
   filterDescription?: string;
   expectedBb100?: number;
+  expectedFreqRange?: [number, number];
   linkedPreflopScenarioId?: string;
   linkedPostflopSpotId?: string;
 }
+
+// Frecuencias óptimas de referencia (% sobre el total de manos) para 6-max NL10
+export const SPOT_OPTIMAL_FREQ_RANGES: Record<string, [number, number]> = {
+  ROLL_TOTAL: [1.8, 2.7],
+  ROLL_IP: [0.85, 1.25],
+  ROLL_OOP: [0.35, 0.55],
+  ROLL_MIDDLE: [0.05, 0.15],
+  ROLL_PF_FOLD: [0.5, 0.8],
+  BB_DEFEND_OOP: [2.2, 2.9],
+  BU_UO_NO_3BET_FLOP: [1.5, 2.0],
+  THREEBET_BU: [0.7, 0.9],
+  THREEBET_OOP: [2.0, 2.6],
+  BU_UO_CALL_3BET: [0.28, 0.42],
+  SB_UO_CALL_3BET: [0.08, 0.14],
+  POT_LT_30BB: [11.5, 14.0],
+  POT_GE_30BB: [3.5, 4.8],
+};
 
 export interface Pt4DatabaseSummary {
   source: "DEMO" | "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "CSV_IMPORT";

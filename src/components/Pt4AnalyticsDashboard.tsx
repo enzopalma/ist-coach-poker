@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import {
   Pt4DatabaseSummary,
   GTO_6MAX_TARGETS,
+  SPOT_OPTIMAL_FREQ_RANGES,
   SampleFilterPreset,
   SampleFilterState,
   SpotStat,
@@ -672,6 +673,7 @@ export default function Pt4AnalyticsDashboard({
               <tr className="border-b border-slate-800 text-slate-400 text-[11px]">
                 <th className="py-3 px-3">Spot</th>
                 <th className="py-3 px-3 text-right">Frecuencia</th>
+                <th className="py-3 px-3 text-right">Frec. Óptima</th>
                 <th className="py-3 px-3 text-right">Manos</th>
                 <th className="py-3 px-3 text-right">Actual bb/100</th>
                 <th className="py-3 px-3 text-right">Óptimo bb/100</th>
@@ -698,6 +700,16 @@ export default function Pt4AnalyticsDashboard({
                   currentSummary.totalHands > 0
                     ? (spot.hands / currentSummary.totalHands) * 100
                     : 0;
+                const freqRange =
+                  spot.expectedFreqRange ?? SPOT_OPTIMAL_FREQ_RANGES[spot.id];
+                const freqStatus: "LOW" | "HIGH" | "OPTIMAL" | null =
+                  freqRange && currentSummary.totalHands > 0
+                    ? freqPct < freqRange[0]
+                      ? "LOW"
+                      : freqPct > freqRange[1]
+                      ? "HIGH"
+                      : "OPTIMAL"
+                    : null;
 
                 const isRollSubRow =
                   spot.id === "ROLL_IP" ||
@@ -762,8 +774,42 @@ export default function Pt4AnalyticsDashboard({
                     </td>
 
                     {/* 2. Frecuencia */}
-                    <td className="py-3.5 px-3 text-right font-mono text-slate-300 whitespace-nowrap">
+                    <td
+                      className={`py-3.5 px-3 text-right font-mono whitespace-nowrap ${
+                        freqStatus === "OPTIMAL"
+                          ? "text-emerald-400 font-semibold"
+                          : freqStatus === "LOW"
+                          ? "text-amber-300 font-semibold"
+                          : freqStatus === "HIGH"
+                          ? "text-sky-300 font-semibold"
+                          : "text-slate-300"
+                      }`}
+                      title={
+                        freqRange
+                          ? freqStatus === "LOW"
+                            ? `Por debajo de la frecuencia óptima (${freqRange[0].toFixed(2)}% – ${freqRange[1].toFixed(2)}%)`
+                            : freqStatus === "HIGH"
+                            ? `Por encima de la frecuencia óptima (${freqRange[0].toFixed(2)}% – ${freqRange[1].toFixed(2)}%)`
+                            : `Dentro de la frecuencia óptima (${freqRange[0].toFixed(2)}% – ${freqRange[1].toFixed(2)}%)`
+                          : undefined
+                      }
+                    >
                       {freqPct.toFixed(2)}%
+                      {freqStatus === "LOW" && (
+                        <span className="ml-1 text-[10px] text-amber-400">↓</span>
+                      )}
+                      {freqStatus === "HIGH" && (
+                        <span className="ml-1 text-[10px] text-sky-400">↑</span>
+                      )}
+                    </td>
+
+                    {/* 3. Frec. Óptima */}
+                    <td className="py-3.5 px-3 text-right font-mono text-slate-400 whitespace-nowrap">
+                      {freqRange ? (
+                        `${freqRange[0].toFixed(2)}% – ${freqRange[1].toFixed(2)}%`
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
                     </td>
 
                     {/* 3. Manos */}

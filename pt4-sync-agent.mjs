@@ -287,6 +287,23 @@ function formatSummary(rows, playerName, database, preset, liveMeta) {
   };
 }
 
+// Frecuencias óptimas de referencia (% sobre total de manos) para 6-max NL10
+const SPOT_OPTIMAL_FREQ_RANGES = {
+  ROLL_TOTAL: [1.8, 2.7],
+  ROLL_IP: [0.85, 1.25],
+  ROLL_OOP: [0.35, 0.55],
+  ROLL_MIDDLE: [0.05, 0.15],
+  ROLL_PF_FOLD: [0.5, 0.8],
+  BB_DEFEND_OOP: [2.2, 2.9],
+  BU_UO_NO_3BET_FLOP: [1.5, 2.0],
+  THREEBET_BU: [0.7, 0.9],
+  THREEBET_OOP: [2.0, 2.6],
+  BU_UO_CALL_3BET: [0.28, 0.42],
+  SB_UO_CALL_3BET: [0.08, 0.14],
+  POT_LT_30BB: [11.5, 14.0],
+  POT_GE_30BB: [3.5, 4.8],
+};
+
 // Spots personalizados con filtros exactos de PokerTracker 4
 const BASE_ROLL_CLAUSE = `
   s.flg_p_first_raise
@@ -520,6 +537,7 @@ function formatSpotRows(rows) {
       wwsf: pct(wwsfCnt, sawFlop),
       filterDescription: def.filterDescription,
       expectedBb100: def.expectedBb100,
+      expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES[def.id],
       linkedPreflopScenarioId: def.linkedPreflopScenarioId,
       linkedPostflopSpotId: def.linkedPostflopSpotId,
     };
