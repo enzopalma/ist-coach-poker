@@ -55,6 +55,14 @@ export const SPOT_OPTIMAL_FREQ_RANGES: Record<string, [number, number]> = {
   POT_GE_30BB: [3.5, 4.8],
 };
 
+// EV base (bb/100) de foldear preflop en lugar de entrar al spot.
+// Sirve para calcular correctamente el impacto de frecuencia en spots defensivos con bb/100 negativo.
+export const SPOT_FOLD_BASELINE_BB100: Record<string, number> = {
+  BB_DEFEND_OOP: -100, // Foldear BB = -100 bb/100
+  BU_UO_CALL_3BET: -250, // Foldear tras abrir ~2.5bb en BU = -250 bb/100
+  SB_UO_CALL_3BET: -300, // Foldear tras abrir ~3bb en SB = -300 bb/100
+};
+
 export interface Pt4DatabaseSummary {
   source: "DEMO" | "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "CSV_IMPORT";
   playerName: string;

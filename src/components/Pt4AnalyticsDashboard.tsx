@@ -5,6 +5,7 @@ import {
   Pt4DatabaseSummary,
   GTO_6MAX_TARGETS,
   SPOT_OPTIMAL_FREQ_RANGES,
+  SPOT_FOLD_BASELINE_BB100,
   SampleFilterPreset,
   SampleFilterState,
   SpotStat,
@@ -668,234 +669,396 @@ export default function Pt4AnalyticsDashboard({
             No hay spots reales sincronizados todavía para esta muestra. Ejecuta el sincronizador o conecta PT4 local para calcular tus filtros.
           </div>
         ) : (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-800 text-slate-400 text-[11px]">
-                <th className="py-3 px-3">Spot</th>
-                <th className="py-3 px-3 text-right">Frecuencia</th>
-                <th className="py-3 px-3 text-right">Frec. Óptima</th>
-                <th className="py-3 px-3 text-right">Manos</th>
-                <th className="py-3 px-3 text-right">Actual bb/100</th>
-                <th className="py-3 px-3 text-right">Óptimo bb/100</th>
-                <th className="py-3 px-3 text-right">Diferencia</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {visibleSpots.map((spot) => {
-                const baseSpot = baselineSpots.find((b) => b.id === spot.id);
-                const actualVal = spotMetricMode === "EV" ? spot.evBb100 : spot.bb100;
-                const secondaryVal = spotMetricMode === "EV" ? spot.bb100 : spot.evBb100;
-                const secondaryLabel = spotMetricMode === "EV" ? "Real" : "EV";
-                const baseVal = baseSpot
-                  ? spotMetricMode === "EV"
-                    ? baseSpot.evBb100
-                    : baseSpot.bb100
-                  : 0;
-                const deltaSample =
-                  comparison.isFiltered && baseSpot
-                    ? Number((actualVal - baseVal).toFixed(1))
-                    : 0;
-
-                const freqPct =
-                  currentSummary.totalHands > 0
-                    ? (spot.hands / currentSummary.totalHands) * 100
-                    : 0;
-                const freqRange =
-                  spot.expectedFreqRange ?? SPOT_OPTIMAL_FREQ_RANGES[spot.id];
-                const freqStatus: "LOW" | "HIGH" | "OPTIMAL" | null =
-                  freqRange && currentSummary.totalHands > 0
-                    ? freqPct < freqRange[0]
-                      ? "LOW"
-                      : freqPct > freqRange[1]
-                      ? "HIGH"
-                      : "OPTIMAL"
-                    : null;
-
-                const isRollSubRow =
-                  spot.id === "ROLL_IP" ||
-                  spot.id === "ROLL_OOP" ||
-                  spot.id === "ROLL_MIDDLE" ||
-                  spot.id === "ROLL_PF_FOLD";
-                const hasTarget = typeof spot.expectedBb100 === "number";
-                const diff = hasTarget
-                  ? Number((actualVal - (spot.expectedBb100 as number)).toFixed(2))
-                  : null;
-                const globalImpact =
-                  diff !== null && freqPct > 0
-                    ? Number(((freqPct / 100) * diff).toFixed(2))
-                    : null;
-
-                const categoryPillClass =
-                  spot.category === "Pozos Rolleados"
-                    ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
-                    : spot.category === "Defensa & SRP"
-                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                    : spot.category === "3-Bet Pots"
-                    ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
-                    : "bg-amber-500/15 text-amber-300 border-amber-500/30";
-
-                return (
-                  <tr
-                    key={spot.id}
-                    className={`hover:bg-slate-800/40 transition-colors group ${
-                      spot.id === "ROLL_TOTAL" ? "bg-cyan-950/20" : ""
-                    }`}
+          <>
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-800/80 text-[10px] uppercase tracking-wider text-slate-500">
+                  <th rowSpan={2} className="py-2.5 px-3 align-bottom text-slate-400 text-[11px] normal-case tracking-normal">
+                    Spot
+                  </th>
+                  <th
+                    colSpan={3}
+                    className="py-1.5 px-2 text-center text-cyan-300/80 border-l border-slate-800/70 bg-cyan-950/15"
                   >
-                    {/* 1. Spot */}
-                    <td className="py-3.5 px-3">
-                      <div
-                        className={`flex items-center gap-2 ${isRollSubRow ? "pl-3" : ""}`}
-                      >
-                        <span
-                          className={
-                            isRollSubRow
-                              ? "font-medium text-slate-200"
-                              : "font-bold text-white"
-                          }
-                          title={spot.filterDescription}
+                    Frecuencia (% manos)
+                  </th>
+                  <th
+                    colSpan={3}
+                    className="py-1.5 px-2 text-center text-indigo-300/80 border-l border-slate-800/70 bg-indigo-950/15"
+                  >
+                    Winrate (bb/100)
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="py-2.5 px-3 text-right align-bottom text-slate-300 text-[11px] normal-case tracking-normal border-l border-slate-800/70"
+                    title="Impacto combinado en tu winrate global (bb/100): negativo = potencial de mejora, positivo = por encima del óptimo"
+                  >
+                    Impacto Global
+                  </th>
+                </tr>
+                <tr className="border-b border-slate-800 text-slate-400 text-[11px]">
+                  <th className="py-2 px-2.5 text-right border-l border-slate-800/70 bg-cyan-950/10">
+                    Frec.
+                  </th>
+                  <th className="py-2 px-2.5 text-right bg-cyan-950/10">
+                    Frec. óptima
+                  </th>
+                  <th className="py-2 px-2.5 text-right bg-cyan-950/10">
+                    Dif
+                  </th>
+                  <th className="py-2 px-2.5 text-right border-l border-slate-800/70 bg-indigo-950/10">
+                    bb/100
+                  </th>
+                  <th className="py-2 px-2.5 text-right bg-indigo-950/10">
+                    bb/100 Óptimo
+                  </th>
+                  <th className="py-2 px-2.5 text-right bg-indigo-950/10">
+                    Dif
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {visibleSpots.map((spot) => {
+                  const baseSpot = baselineSpots.find((b) => b.id === spot.id);
+                  const actualVal = spotMetricMode === "EV" ? spot.evBb100 : spot.bb100;
+                  const secondaryVal = spotMetricMode === "EV" ? spot.bb100 : spot.evBb100;
+                  const secondaryLabel = spotMetricMode === "EV" ? "Real" : "EV";
+                  const baseVal = baseSpot
+                    ? spotMetricMode === "EV"
+                      ? baseSpot.evBb100
+                      : baseSpot.bb100
+                    : 0;
+                  const deltaSample =
+                    comparison.isFiltered && baseSpot
+                      ? Number((actualVal - baseVal).toFixed(1))
+                      : 0;
+
+                  const freqPct =
+                    currentSummary.totalHands > 0
+                      ? (spot.hands / currentSummary.totalHands) * 100
+                      : 0;
+                  const freqRange =
+                    spot.expectedFreqRange ?? SPOT_OPTIMAL_FREQ_RANGES[spot.id];
+                  const freqStatus: "LOW" | "HIGH" | "OPTIMAL" | null =
+                    freqRange && currentSummary.totalHands > 0
+                      ? freqPct < freqRange[0]
+                        ? "LOW"
+                        : freqPct > freqRange[1]
+                        ? "HIGH"
+                        : "OPTIMAL"
+                      : null;
+
+                  // Frecuencia objetivo (borde más cercano del rango óptimo; si ya está dentro, dif = 0)
+                  const targetFreq = freqRange
+                    ? freqPct < freqRange[0]
+                      ? freqRange[0]
+                      : freqPct > freqRange[1]
+                      ? freqRange[1]
+                      : freqPct
+                    : freqPct;
+                  const freqDiff =
+                    freqRange && currentSummary.totalHands > 0
+                      ? Number((freqPct - targetFreq).toFixed(2))
+                      : null;
+
+                  const isRollSubRow =
+                    spot.id === "ROLL_IP" ||
+                    spot.id === "ROLL_OOP" ||
+                    spot.id === "ROLL_MIDDLE" ||
+                    spot.id === "ROLL_PF_FOLD";
+                  const hasTarget = typeof spot.expectedBb100 === "number";
+                  const targetBb = hasTarget ? (spot.expectedBb100 as number) : 0;
+                  const bbDiff = hasTarget
+                    ? Number((actualVal - targetBb).toFixed(2))
+                    : null;
+
+                  // Impacto global combinado:
+                  // Efecto Juego = f * (w - w*)
+                  // Efecto Frecuencia = (f - f*) * (w* - w_fold)
+                  // Total = f * (w - w_fold) - f* * (w* - w_fold)
+                  const foldBaseline = SPOT_FOLD_BASELINE_BB100[spot.id] ?? 0;
+                  const playImpactGlobal =
+                    hasTarget && spot.hands > 0 && bbDiff !== null
+                      ? Number(((freqPct / 100) * bbDiff).toFixed(2))
+                      : null;
+                  const freqImpactGlobal =
+                    hasTarget && freqRange && currentSummary.totalHands > 0
+                      ? Number(
+                          (((freqPct - targetFreq) / 100) * (targetBb - foldBaseline)).toFixed(2)
+                        )
+                      : null;
+                  const combinedGlobalImpact =
+                    playImpactGlobal !== null
+                      ? Number((playImpactGlobal + (freqImpactGlobal ?? 0)).toFixed(2))
+                      : null;
+
+                  // Diagnóstico claro: ¿ajustar frecuencia, juego, ambos o en objetivo?
+                  const needsFreqAdjust =
+                    freqDiff !== null &&
+                    targetFreq > 0 &&
+                    Math.abs(freqDiff) >= 0.05 &&
+                    Math.abs(freqDiff) / targetFreq >= 0.08;
+                  const needsPlayAdjust =
+                    hasTarget && spot.hands > 0 && bbDiff !== null && bbDiff < 0;
+
+                  const adjustAction:
+                    | "BOTH"
+                    | "PLAY"
+                    | "FREQ"
+                    | "OPTIMAL"
+                    | null =
+                    !hasTarget && !freqRange
+                      ? null
+                      : needsFreqAdjust && needsPlayAdjust
+                      ? "BOTH"
+                      : needsPlayAdjust
+                      ? "PLAY"
+                      : needsFreqAdjust
+                      ? "FREQ"
+                      : hasTarget && spot.hands > 0
+                      ? "OPTIMAL"
+                      : freqRange && currentSummary.totalHands > 0
+                      ? "OPTIMAL"
+                      : null;
+
+                  const categoryPillClass =
+                    spot.category === "Pozos Rolleados"
+                      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                      : spot.category === "Defensa & SRP"
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                      : spot.category === "3-Bet Pots"
+                      ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
+                      : "bg-amber-500/15 text-amber-300 border-amber-500/30";
+
+                  const formatSigned = (n: number, suffix = "") =>
+                    n > 0 ? `+${n.toFixed(2)}${suffix}` : `${n.toFixed(2)}${suffix}`;
+
+                  return (
+                    <tr
+                      key={spot.id}
+                      className={`hover:bg-slate-800/40 transition-colors group ${
+                        spot.id === "ROLL_TOTAL" ? "bg-cyan-950/20" : ""
+                      }`}
+                    >
+                      {/* 1. Spot (+ manos) */}
+                      <td className="py-3 px-3">
+                        <div
+                          className={`flex items-center gap-2 ${isRollSubRow ? "pl-3" : ""}`}
                         >
-                          {isRollSubRow ? `↳ ${spot.name}` : spot.name}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border whitespace-nowrap ${categoryPillClass}`}
-                        >
-                          {spot.category}
-                        </span>
-                      </div>
-                      {spot.filterDescription && (
-                        <span
-                          className={`text-[10px] text-slate-500 block max-w-lg truncate mt-0.5 ${
+                          <span
+                            className={
+                              isRollSubRow
+                                ? "font-medium text-slate-200 whitespace-nowrap"
+                                : "font-bold text-white whitespace-nowrap"
+                            }
+                            title={spot.filterDescription}
+                          >
+                            {isRollSubRow ? `↳ ${spot.name}` : spot.name}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border whitespace-nowrap ${categoryPillClass}`}
+                          >
+                            {spot.category}
+                          </span>
+                        </div>
+                        <div
+                          className={`text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5 ${
                             isRollSubRow ? "pl-3" : ""
                           }`}
                         >
-                          {spot.filterDescription}
-                        </span>
-                      )}
-                    </td>
-
-                    {/* 2. Frecuencia */}
-                    <td
-                      className={`py-3.5 px-3 text-right font-mono whitespace-nowrap ${
-                        freqStatus === "OPTIMAL"
-                          ? "text-emerald-400 font-semibold"
-                          : freqStatus === "LOW"
-                          ? "text-amber-300 font-semibold"
-                          : freqStatus === "HIGH"
-                          ? "text-sky-300 font-semibold"
-                          : "text-slate-300"
-                      }`}
-                      title={
-                        freqRange
-                          ? freqStatus === "LOW"
-                            ? `Por debajo de la frecuencia óptima (${freqRange[0].toFixed(2)}% – ${freqRange[1].toFixed(2)}%)`
-                            : freqStatus === "HIGH"
-                            ? `Por encima de la frecuencia óptima (${freqRange[0].toFixed(2)}% – ${freqRange[1].toFixed(2)}%)`
-                            : `Dentro de la frecuencia óptima (${freqRange[0].toFixed(2)}% – ${freqRange[1].toFixed(2)}%)`
-                          : undefined
-                      }
-                    >
-                      {freqPct.toFixed(2)}%
-                      {freqStatus === "LOW" && (
-                        <span className="ml-1 text-[10px] text-amber-400">↓</span>
-                      )}
-                      {freqStatus === "HIGH" && (
-                        <span className="ml-1 text-[10px] text-sky-400">↑</span>
-                      )}
-                    </td>
-
-                    {/* 3. Frec. Óptima */}
-                    <td className="py-3.5 px-3 text-right font-mono text-slate-400 whitespace-nowrap">
-                      {freqRange ? (
-                        `${freqRange[0].toFixed(2)}% – ${freqRange[1].toFixed(2)}%`
-                      ) : (
-                        <span className="text-slate-600">—</span>
-                      )}
-                    </td>
-
-                    {/* 3. Manos */}
-                    <td className="py-3.5 px-3 text-right font-mono font-semibold text-slate-200 whitespace-nowrap">
-                      {spot.hands.toLocaleString()}
-                    </td>
-
-                    {/* 4. Actual bb/100 */}
-                    <td className="py-3.5 px-3 text-right font-mono whitespace-nowrap">
-                      <div className="flex flex-col items-end">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`font-bold ${
-                              actualVal >= 0 ? "text-emerald-400" : "text-rose-400"
-                            }`}
-                          >
-                            {actualVal > 0 ? `+${actualVal.toFixed(2)}` : actualVal.toFixed(2)}
+                          <span className="font-mono text-slate-400 font-medium whitespace-nowrap">
+                            {spot.hands.toLocaleString()} manos
                           </span>
-                          {comparison.isFiltered && deltaSample !== 0 && (
-                            <span
-                              className={`text-[10px] font-semibold ${
-                                deltaSample > 0 ? "text-emerald-400" : "text-rose-400"
-                              }`}
-                            >
-                              ({deltaSample > 0 ? `+${deltaSample}` : deltaSample})
+                          {spot.filterDescription && (
+                            <span className="truncate max-w-[260px]" title={spot.filterDescription}>
+                              · {spot.filterDescription}
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] text-slate-500">
-                          {secondaryLabel}:{" "}
-                          {secondaryVal > 0
-                            ? `+${secondaryVal.toFixed(2)}`
-                            : secondaryVal.toFixed(2)}
-                        </span>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* 5. Óptimo bb/100 */}
-                    <td className="py-3.5 px-3 text-right font-mono font-semibold text-slate-300 whitespace-nowrap">
-                      {hasTarget ? (
-                        (spot.expectedBb100 as number) > 0 ? (
-                          `+${spot.expectedBb100}`
+                      {/* 2. Frec. */}
+                      <td
+                        className={`py-3 px-2.5 text-right font-mono whitespace-nowrap border-l border-slate-800/50 ${
+                          freqStatus === "OPTIMAL"
+                            ? "text-emerald-400 font-semibold"
+                            : freqStatus === "LOW"
+                            ? "text-amber-300 font-semibold"
+                            : freqStatus === "HIGH"
+                            ? "text-sky-300 font-semibold"
+                            : "text-slate-300"
+                        }`}
+                      >
+                        {freqPct.toFixed(2)}%
+                      </td>
+
+                      {/* 3. Frec. óptima */}
+                      <td className="py-3 px-2.5 text-right font-mono text-slate-400 whitespace-nowrap">
+                        {freqRange ? (
+                          `${freqRange[0].toFixed(2)}–${freqRange[1].toFixed(2)}%`
                         ) : (
-                          spot.expectedBb100
-                        )
-                      ) : (
-                        <span className="text-slate-600">—</span>
-                      )}
-                    </td>
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
 
-                    {/* 6. Diferencia */}
-                    <td className="py-3.5 px-3 text-right font-mono whitespace-nowrap">
-                      {hasTarget && spot.hands > 0 && diff !== null ? (
+                      {/* 4. Dif Frecuencia */}
+                      <td className="py-3 px-2.5 text-right font-mono whitespace-nowrap">
+                        {freqDiff !== null ? (
+                          freqDiff === 0 ? (
+                            <span className="text-emerald-400 text-[11px] font-semibold">
+                              En rango
+                            </span>
+                          ) : (
+                            <span
+                              className={`font-semibold ${
+                                freqDiff < 0 ? "text-amber-300" : "text-sky-300"
+                              }`}
+                              title={
+                                freqDiff < 0
+                                  ? `Te faltan ${Math.abs(freqDiff).toFixed(2)} pp para entrar al rango óptimo`
+                                  : `Estás ${freqDiff.toFixed(2)} pp por encima del rango óptimo`
+                              }
+                            >
+                              {formatSigned(freqDiff, "%")}
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
+
+                      {/* 5. bb/100 Actual */}
+                      <td className="py-3 px-2.5 text-right font-mono whitespace-nowrap border-l border-slate-800/50">
                         <div className="flex flex-col items-end">
+                          <div className="flex items-center gap-1">
+                            <span
+                              className={`font-bold ${
+                                actualVal >= 0 ? "text-emerald-400" : "text-rose-400"
+                              }`}
+                            >
+                              {formatSigned(actualVal)}
+                            </span>
+                            {comparison.isFiltered && deltaSample !== 0 && (
+                              <span
+                                className={`text-[10px] font-semibold ${
+                                  deltaSample > 0 ? "text-emerald-400" : "text-rose-400"
+                                }`}
+                              >
+                                ({deltaSample > 0 ? `+${deltaSample}` : deltaSample})
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-slate-500">
+                            {secondaryLabel}: {formatSigned(secondaryVal)}
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* 6. bb/100 Óptimo */}
+                      <td className="py-3 px-2.5 text-right font-mono font-semibold text-slate-300 whitespace-nowrap">
+                        {hasTarget ? (
+                          targetBb > 0 ? `+${targetBb}` : targetBb
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
+
+                      {/* 7. Dif bb/100 */}
+                      <td className="py-3 px-2.5 text-right font-mono whitespace-nowrap">
+                        {hasTarget && spot.hands > 0 && bbDiff !== null ? (
                           <span
                             className={`font-bold ${
-                              diff >= 0
+                              bbDiff >= 0
                                 ? "text-emerald-400"
-                                : diff >= -35
+                                : bbDiff >= -35
                                 ? "text-amber-300"
                                 : "text-rose-400"
                             }`}
                           >
-                            {diff > 0 ? `+${diff.toFixed(2)}` : diff.toFixed(2)}
+                            {formatSigned(bbDiff)}
                           </span>
-                          {globalImpact !== null && (
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
+
+                      {/* 8. Impacto Global Combinado (Frecuencia + Juego) */}
+                      <td className="py-3 px-3 text-right font-mono whitespace-nowrap border-l border-slate-800/50">
+                        {combinedGlobalImpact !== null ? (
+                          <div className="flex flex-col items-end gap-1">
                             <span
-                              className="text-[10px] text-slate-500"
-                              title="Impacto ponderado por frecuencia sobre tu winrate global"
+                              className={`font-bold text-xs ${
+                                combinedGlobalImpact >= 0
+                                  ? "text-emerald-400"
+                                  : combinedGlobalImpact >= -0.35
+                                  ? "text-amber-300"
+                                  : "text-rose-400"
+                              }`}
+                              title={
+                                combinedGlobalImpact >= 0
+                                  ? `Estás +${combinedGlobalImpact.toFixed(2)} bb/100 globales por encima del óptimo combinado`
+                                  : `Potencial de mejora combinado: +${Math.abs(combinedGlobalImpact).toFixed(2)} bb/100 globales`
+                              }
                             >
-                              {globalImpact > 0
-                                ? `+${globalImpact.toFixed(2)}`
-                                : globalImpact.toFixed(2)}{" "}
-                              bb/100 global
+                              {formatSigned(combinedGlobalImpact)} bb/100
                             </span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-slate-600">—</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                            {adjustAction && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-sans font-semibold border ${
+                                  adjustAction === "BOTH"
+                                    ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                                    : adjustAction === "PLAY"
+                                    ? "bg-orange-500/15 text-orange-300 border-orange-500/30"
+                                    : adjustAction === "FREQ"
+                                    ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                                    : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                }`}
+                              >
+                                {adjustAction === "BOTH"
+                                  ? "Ajustar Ambos"
+                                  : adjustAction === "PLAY"
+                                  ? "Ajustar Juego"
+                                  : adjustAction === "FREQ"
+                                  ? freqDiff !== null && freqDiff > 0
+                                    ? "Bajar Frec."
+                                    : "Subir Frec."
+                                  : "En Objetivo"}
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-500">
+                              Frec {formatSigned(freqImpactGlobal ?? 0)} · Juego{" "}
+                              {formatSigned(playImpactGlobal ?? 0)}
+                            </span>
+                          </div>
+                        ) : adjustAction ? (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-sans font-semibold border ${
+                              adjustAction === "FREQ"
+                                ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                                : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                            }`}
+                          >
+                            {adjustAction === "FREQ"
+                              ? freqDiff !== null && freqDiff > 0
+                                ? "Bajar Frec."
+                                : "Subir Frec."
+                              : "En Objetivo"}
+                          </span>
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p className="mt-3 text-[11px] text-slate-500 leading-relaxed">
+              <span className="text-slate-400 font-semibold">Impacto Global:</span>{" "}
+              combina el efecto de <span className="text-cyan-300">Frecuencia</span> +{" "}
+              <span className="text-indigo-300">Juego</span> en tu winrate total (bb/100). Negativo = potencial de mejora si alcanzas el óptimo; positivo = cuánto estás por encima. En spots defensivos (BB Defend, Call 3-Bet) la frecuencia se pondera contra el coste de foldear preflop.
+            </p>
+          </>
         )}
       </div>
 
