@@ -72,45 +72,27 @@ export interface StudySpotMeta {
   expectedFreqRange?: [number, number];
 }
 
-// Catálogo maestro de los 13 spots PT4 para la Sala de Estudio
+const ROLL_SUBSPOT_IDS = new Set([
+  "ROLL_TOTAL",
+  "ROLL_IP",
+  "ROLL_OOP",
+  "ROLL_MIDDLE",
+  "ROLL_PF_FOLD",
+]);
+
+export function mapPt4SpotToStudySpotId(spotId: string): string {
+  return ROLL_SUBSPOT_IDS.has(spotId) ? "ROLL_TOTAL" : spotId;
+}
+
+// Catálogo maestro de spots para la Sala de Estudio (Pozos Rolleados unificado en 1 spot general)
 export const STUDY_SPOTS_CATALOG: StudySpotMeta[] = [
   {
     id: "ROLL_TOTAL",
-    name: "Roll Total (incl. Folds PF)",
+    name: "Pozos Rolleados",
     category: "Pozos Rolleados",
     filterDescription:
-      "Iso-Raise vs Limpers sin 3-bet (IP + OOP + manos donde todos foldearon preflop)",
+      "Iso-Raise vs Limpers sin 3-bet (IP, OOP, Multiway y folds preflop)",
     expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_TOTAL,
-  },
-  {
-    id: "ROLL_IP",
-    name: "Roll IP",
-    category: "Pozos Rolleados",
-    filterDescription: "Iso-Raise vs Limpers sin 3-bet · Vio Flop en Posición (IP)",
-    expectedBb100: 350,
-    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_IP,
-  },
-  {
-    id: "ROLL_OOP",
-    name: "Roll OOP",
-    category: "Pozos Rolleados",
-    filterDescription: "Iso-Raise vs Limpers sin 3-bet · Vio Flop primero en hablar vs todos (OOP)",
-    expectedBb100: 250,
-    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_OOP,
-  },
-  {
-    id: "ROLL_MIDDLE",
-    name: "Roll Multiway (en medio)",
-    category: "Pozos Rolleados",
-    filterDescription: "Iso-Raise vs Limpers sin 3-bet · 3+ jugadores, IP vs unos y OOP vs otros",
-    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_MIDDLE,
-  },
-  {
-    id: "ROLL_PF_FOLD",
-    name: "Roll (Todos foldean PF)",
-    category: "Pozos Rolleados",
-    filterDescription: "Iso-Raise vs Limpers sin 3-bet · Todos los rivales foldearon preflop",
-    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_PF_FOLD,
   },
   {
     id: "BB_DEFEND_OOP",

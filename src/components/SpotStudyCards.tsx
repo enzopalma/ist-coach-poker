@@ -5,6 +5,7 @@ import {
   Pt4DatabaseSummary,
   STUDY_SPOTS_CATALOG,
   StudySpotMeta,
+  mapPt4SpotToStudySpotId,
 } from "@/data/pt4Analytics";
 import {
   BookOpen,
@@ -124,10 +125,15 @@ export default function SpotStudyCards({
   const [cards, setCards] = useState<StudyConceptCard[]>([]);
   const [hydrated, setHydrated] = useState(false);
 
+  const normalizedInitialSpotId = initialSpotId
+    ? mapPt4SpotToStudySpotId(initialSpotId)
+    : null;
+
   const [selectedSpotId, setSelectedSpotId] = useState<string>(
-    initialSpotId && STUDY_SPOTS_CATALOG.some((s) => s.id === initialSpotId)
-      ? initialSpotId
-      : "THREEBET_OOP"
+    normalizedInitialSpotId &&
+      STUDY_SPOTS_CATALOG.some((s) => s.id === normalizedInitialSpotId)
+      ? normalizedInitialSpotId
+      : "ROLL_TOTAL"
   );
 
   // Filtros de tarjetas dentro del spot
@@ -150,22 +156,26 @@ export default function SpotStudyCards({
 
   // Sincronizar cuando el usuario salta desde la tabla de PT4 a un spot concreto
   useEffect(() => {
-    if (
-      initialSpotId &&
-      STUDY_SPOTS_CATALOG.some((s) => s.id === initialSpotId)
-    ) {
-      setSelectedSpotId(initialSpotId);
+    if (!initialSpotId) return;
+    const mapped = mapPt4SpotToStudySpotId(initialSpotId);
+    if (STUDY_SPOTS_CATALOG.some((s) => s.id === mapped)) {
+      setSelectedSpotId(mapped);
     }
   }, [initialSpotId]);
 
-  // Cargar tarjetas desde localStorage
+  // Cargar tarjetas desde localStorage (migrando sub-spots de Roll al general)
   useEffect(() => {
     try {
       const raw = localStorage.getItem(SPOT_CONCEPTS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          setCards(parsed);
+          setCards(
+            parsed.map((c: StudyConceptCard) => ({
+              ...c,
+              spotId: mapPt4SpotToStudySpotId(c.spotId),
+            }))
+          );
         }
       }
     } catch {
@@ -227,6 +237,8 @@ export default function SpotStudyCards({
     STUDY_SPOTS_CATALOG.find((s) => s.id === selectedSpotId) ||
     STUDY_SPOTS_CATALOG[0];
   const activeLive = liveSpotMap.get(activeSpot.id);
+  const rollIpLive = activeSpot.id === "ROLL_TOTAL" ? liveSpotMap.get("ROLL_IP") : undefined;
+  const rollOopLive = activeSpot.id === "ROLL_TOTAL" ? liveSpotMap.get("ROLL_OOP") : undefined;
 
   const visibleCards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -631,13 +643,20 @@ export default function SpotStudyCards({
                 <span className="text-[10px] text-slate-500 block">
                   Óptimo bb/100
                 </span>
-                <span className="font-mono font-semibold text-slate-200">
-                  {typeof activeSpot.expectedBb100 === "number"
-                    ? activeSpot.expectedBb100 > 0
-                      ? `+${activeSpot.expectedBb100}`
-                      : activeSpot.expectedBb100
-                    : "—"}
-                </span>
+                {activeSpot.id === "ROLL_TOTAL" && (rollIpLive || rollOopLive) ? (
+                  <span className="font-mono text-[11px] font-semibold text-slate-200 block">
+                    IP {rollIpLive ? `${rollIpLive.bb100 > 0 ? "+" : ""}${rollIpLive.bb100.toFixed(0)}` : "—"}/+350 · OOP{" "}
+                    {rollOopLive ? `${rollOopLive.bb100 > 0 ? "+" : ""}${rollOopLive.bb100.toFixed(0)}` : "—"}/+250
+                  </span>
+                ) : (
+                  <span className="font-mono font-semibold text-slate-200">
+                    {typeof activeSpot.expectedBb100 === "number"
+                      ? activeSpot.expectedBb100 > 0
+                        ? `+${activeSpot.expectedBb100}`
+                        : activeSpot.expectedBb100
+                      : "—"}
+                  </span>
+                )}
               </div>
               <div className="bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2">
                 <span className="text-[10px] text-slate-500 block">
