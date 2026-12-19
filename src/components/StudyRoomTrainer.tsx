@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Position } from "@/data/pokerRanges";
+import { Pt4DatabaseSummary } from "@/data/pt4Analytics";
+import SpotStudyCards from "@/components/SpotStudyCards";
 import {
   Brain,
   Flame,
@@ -12,6 +14,7 @@ import {
   AlertTriangle,
   XCircle,
   Sparkles,
+  BookOpen,
 } from "lucide-react";
 
 export interface StudyDrill {
@@ -338,10 +341,25 @@ const SUIT_CARD_STYLE: Record<
   },
 };
 
-export default function StudyRoomTrainer() {
+interface StudyRoomTrainerProps {
+  initialSpotId?: string | null;
+  dbSummary?: Pt4DatabaseSummary;
+}
+
+export default function StudyRoomTrainer({
+  initialSpotId,
+  dbSummary,
+}: StudyRoomTrainerProps) {
+  const [studySection, setStudySection] = useState<"CARDS" | "DRILLS">("CARDS");
   const [filterMode, setFilterMode] = useState<"ALL" | "PT4_LEAKS" | "PREFLOP" | "POSTFLOP">(
     "ALL"
   );
+
+  useEffect(() => {
+    if (initialSpotId) {
+      setStudySection("CARDS");
+    }
+  }, [initialSpotId]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const [sessionStats, setSessionStats] = useState({
@@ -396,8 +414,52 @@ export default function StudyRoomTrainer() {
 
   return (
     <div className="space-y-6">
-      {/* Top Bar: Session Score & Mode Selector */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 rounded-xl p-4 sm:p-5">
+      {/* Selector de sección dentro de la Sala de Estudio */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900/90 border border-slate-800 rounded-xl p-4">
+        <div>
+          <h1 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            <Brain className="w-5 h-5 text-emerald-400" />
+            Sala de Estudio
+          </h1>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Asienta conceptos estudiados en tarjetas por spot o practica decisiones en el simulador GTO.
+          </p>
+        </div>
+
+        <div className="inline-flex items-center rounded-xl bg-slate-950 border border-slate-800 p-1 self-start sm:self-center">
+          <button
+            type="button"
+            onClick={() => setStudySection("CARDS")}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all ${
+              studySection === "CARDS"
+                ? "bg-emerald-600 text-white shadow"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Tarjetas por Spot</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudySection("DRILLS")}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all ${
+              studySection === "DRILLS"
+                ? "bg-slate-700 text-white shadow"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-rose-400" />
+            <span>Entrenador GTO</span>
+          </button>
+        </div>
+      </div>
+
+      {studySection === "CARDS" ? (
+        <SpotStudyCards initialSpotId={initialSpotId} dbSummary={dbSummary} />
+      ) : (
+        <>
+          {/* Top Bar: Session Score & Mode Selector */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 rounded-xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
@@ -737,6 +799,8 @@ export default function StudyRoomTrainer() {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

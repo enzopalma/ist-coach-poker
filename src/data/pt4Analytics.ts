@@ -63,6 +63,124 @@ export const SPOT_FOLD_BASELINE_BB100: Record<string, number> = {
   SB_UO_CALL_3BET: -300, // Foldear tras abrir ~3bb en SB = -300 bb/100
 };
 
+export interface StudySpotMeta {
+  id: string;
+  name: string;
+  category: string;
+  filterDescription: string;
+  expectedBb100?: number;
+  expectedFreqRange?: [number, number];
+}
+
+// Catálogo maestro de los 13 spots PT4 para la Sala de Estudio
+export const STUDY_SPOTS_CATALOG: StudySpotMeta[] = [
+  {
+    id: "ROLL_TOTAL",
+    name: "Roll Total (incl. Folds PF)",
+    category: "Pozos Rolleados",
+    filterDescription:
+      "Iso-Raise vs Limpers sin 3-bet (IP + OOP + manos donde todos foldearon preflop)",
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_TOTAL,
+  },
+  {
+    id: "ROLL_IP",
+    name: "Roll IP",
+    category: "Pozos Rolleados",
+    filterDescription: "Iso-Raise vs Limpers sin 3-bet · Vio Flop en Posición (IP)",
+    expectedBb100: 350,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_IP,
+  },
+  {
+    id: "ROLL_OOP",
+    name: "Roll OOP",
+    category: "Pozos Rolleados",
+    filterDescription: "Iso-Raise vs Limpers sin 3-bet · Vio Flop primero en hablar vs todos (OOP)",
+    expectedBb100: 250,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_OOP,
+  },
+  {
+    id: "ROLL_MIDDLE",
+    name: "Roll Multiway (en medio)",
+    category: "Pozos Rolleados",
+    filterDescription: "Iso-Raise vs Limpers sin 3-bet · 3+ jugadores, IP vs unos y OOP vs otros",
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_MIDDLE,
+  },
+  {
+    id: "ROLL_PF_FOLD",
+    name: "Roll (Todos foldean PF)",
+    category: "Pozos Rolleados",
+    filterDescription: "Iso-Raise vs Limpers sin 3-bet · Todos los rivales foldearon preflop",
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.ROLL_PF_FOLD,
+  },
+  {
+    id: "BB_DEFEND_OOP",
+    name: "BB Defend - OOP",
+    category: "Defensa & SRP",
+    filterDescription: "Call desde BB vs Open Raise (sin 3-bet) · Vio Flop OOP (excluye BB vs SB)",
+    expectedBb100: -40,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.BB_DEFEND_OOP,
+  },
+  {
+    id: "BU_UO_NO_3BET_FLOP",
+    name: "BU UO No 3bet & Saw Flop",
+    category: "Defensa & SRP",
+    filterDescription: "Open Raise (RFI) en BTN sin enfrentar 3-bet · Vio Flop en SRP IP",
+    expectedBb100: 120,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.BU_UO_NO_3BET_FLOP,
+  },
+  {
+    id: "THREEBET_BU",
+    name: "3-Bet BU",
+    category: "3-Bet Pots",
+    filterDescription: "3-Bet desde BTN sin enfrentar 4-bet (incluye folds preflop y postflop IP)",
+    expectedBb100: 400,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.THREEBET_BU,
+  },
+  {
+    id: "THREEBET_OOP",
+    name: "3-Bet OOP",
+    category: "3-Bet Pots",
+    filterDescription:
+      "3-Bet desde SB/BB Fuera de Posición sin enfrentar 4-bet (folds PF + flop OOP)",
+    expectedBb100: 350,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.THREEBET_OOP,
+  },
+  {
+    id: "BU_UO_CALL_3BET",
+    name: "BU UO Call 3-Bet",
+    category: "3-Bet Pots",
+    filterDescription: "Open Raise en BTN y Call al 3-Bet (defensa IP en 3-bet pot)",
+    expectedBb100: -100,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.BU_UO_CALL_3BET,
+  },
+  {
+    id: "SB_UO_CALL_3BET",
+    name: "SB UO Call 3-Bet",
+    category: "3-Bet Pots",
+    filterDescription: "Open Raise en SB y Call al 3-Bet de BB (defensa OOP en 3-bet pot)",
+    expectedBb100: -150,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.SB_UO_CALL_3BET,
+  },
+  {
+    id: "POT_LT_30BB",
+    name: "Pozos < 30bb",
+    category: "Tamaño de Pozo",
+    filterDescription:
+      "Manos que vieron flop con pozo final menor a 30bb (control de botes chicos / redline)",
+    expectedBb100: 0,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.POT_LT_30BB,
+  },
+  {
+    id: "POT_GE_30BB",
+    name: "Pozos >= 30bb",
+    category: "Tamaño de Pozo",
+    filterDescription:
+      "Manos que vieron flop con pozo final de 30bb o más (extracción de valor en botes grandes)",
+    expectedBb100: 120,
+    expectedFreqRange: SPOT_OPTIMAL_FREQ_RANGES.POT_GE_30BB,
+  },
+];
+
 export interface Pt4DatabaseSummary {
   source: "DEMO" | "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "CSV_IMPORT";
   playerName: string;

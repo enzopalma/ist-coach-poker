@@ -78,6 +78,7 @@ export default function HomePage() {
   const [selectedPostflopSpotId, setSelectedPostflopSpotId] = useState<string>(
     "BTN_VS_BB_SRP_AK7R"
   );
+  const [selectedStudySpotId, setSelectedStudySpotId] = useState<string | null>(null);
 
   const [dbSummary, setDbSummary] = useState<Pt4DatabaseSummary>(DEMO_PT4_DATABASE);
   const [baselineSummary, setBaselineSummary] = useState<Pt4DatabaseSummary>(DEMO_PT4_DATABASE);
@@ -1001,7 +1002,10 @@ export default function HomePage() {
               onSampleFilterChange={handleFilterChange}
               onOpenPreflopScenario={handleJumpToPreflopScenario}
               onOpenPostflopSpot={handleJumpToPostflopSpot}
-              onOpenStudyRoom={() => setActiveTab("STUDY_ROOM")}
+              onOpenStudyRoom={(spotId) => {
+                if (spotId) setSelectedStudySpotId(spotId);
+                setActiveTab("STUDY_ROOM");
+              }}
               onOpenDbModal={() => setIsDbModalOpen(true)}
               isLiveActive={isLiveActive}
               onToggleLive={() => {
@@ -1105,7 +1109,12 @@ export default function HomePage() {
 
           {activeTab === "BANKROLL" && <BankrollTracker />}
 
-          {activeTab === "STUDY_ROOM" && <StudyRoomTrainer />}
+          {activeTab === "STUDY_ROOM" && (
+            <StudyRoomTrainer
+              initialSpotId={selectedStudySpotId}
+              dbSummary={dbSummary}
+            />
+          )}
         </main>
 
         {/* Marca de agua */}

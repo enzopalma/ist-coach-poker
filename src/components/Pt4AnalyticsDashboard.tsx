@@ -26,6 +26,7 @@ import {
   Filter,
   Radio,
   RefreshCw,
+  BookOpen,
 } from "lucide-react";
 
 interface Pt4AnalyticsDashboardProps {
@@ -35,7 +36,7 @@ interface Pt4AnalyticsDashboardProps {
   onSampleFilterChange?: (filter: SampleFilterState) => void;
   onOpenPreflopScenario: (scenarioId: string) => void;
   onOpenPostflopSpot: (spotId: string) => void;
-  onOpenStudyRoom: () => void;
+  onOpenStudyRoom: (spotId?: string) => void;
   onOpenDbModal: () => void;
   isLiveActive?: boolean;
   onToggleLive?: () => void;
@@ -126,7 +127,6 @@ export default function Pt4AnalyticsDashboard({
   };
 
   const [selectedSpotCategory, setSelectedSpotCategory] = useState<string>("ALL");
-  const [spotMetricMode, setSpotMetricMode] = useState<"EV" | "REAL">("EV");
 
   // Spots reales consultados directamente en PostgreSQL / Supabase con filtros exactos de PT4
   const customSpots: SpotStat[] = currentSummary.spots || [];
@@ -141,10 +141,9 @@ export default function Pt4AnalyticsDashboard({
   const spotsWithTarget = customSpots.filter(
     (s) => typeof s.expectedBb100 === "number" && s.hands > 0
   );
-  const spotsOnTargetCount = spotsWithTarget.filter((s) => {
-    const val = spotMetricMode === "EV" ? s.evBb100 : s.bb100;
-    return val >= (s.expectedBb100 as number);
-  }).length;
+  const spotsOnTargetCount = spotsWithTarget.filter(
+    (s) => s.bb100 >= (s.expectedBb100 as number)
+  ).length;
 
   function applyPreset(preset: SampleFilterPreset) {
     if (preset === "CUSTOM_DATE") {
@@ -571,7 +570,7 @@ export default function Pt4AnalyticsDashboard({
                 <span className="text-emerald-300 font-semibold">
                   {spotsOnTargetCount}/{spotsWithTarget.length}
                 </span>{" "}
-                en objetivo EV ·{" "}
+                en objetivo ·{" "}
                 <span className="text-rose-300 font-semibold">
                   {spotsWithTarget.length - spotsOnTargetCount}
                 </span>{" "}
@@ -593,11 +592,11 @@ export default function Pt4AnalyticsDashboard({
               Spots Personalizados (Filtros Exactos PT4)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Calculados directamente desde PostgreSQL con filtros exactos de PokerTracker 4 y comparados contra tu objetivo óptimo en EV bb/100.
+              Calculados directamente desde PostgreSQL con filtros exactos de PokerTracker 4 y comparados contra tu objetivo óptimo en bb/100.
             </p>
           </div>
           <button
-            onClick={onOpenStudyRoom}
+            onClick={() => onOpenStudyRoom()}
             className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-all self-start sm:self-center shrink-0 border border-slate-700"
           >
             Entrenar en Sala de Estudio
@@ -636,32 +635,6 @@ export default function Pt4AnalyticsDashboard({
           ) : (
             <div />
           )}
-
-          {/* Selector de métrica Actual: EV bb/100 vs Real bb/100 */}
-          <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setSpotMetricMode("EV")}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                spotMetricMode === "EV"
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              EV bb/100
-            </button>
-            <button
-              type="button"
-              onClick={() => setSpotMetricMode("REAL")}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                spotMetricMode === "REAL"
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Real bb/100
-            </button>
-          </div>
         </div>
 
         {customSpots.length === 0 ? (
@@ -720,14 +693,8 @@ export default function Pt4AnalyticsDashboard({
               <tbody className="divide-y divide-slate-800/70">
                 {visibleSpots.map((spot) => {
                   const baseSpot = baselineSpots.find((b) => b.id === spot.id);
-                  const actualVal = spotMetricMode === "EV" ? spot.evBb100 : spot.bb100;
-                  const secondaryVal = spotMetricMode === "EV" ? spot.bb100 : spot.evBb100;
-                  const secondaryLabel = spotMetricMode === "EV" ? "Real" : "EV";
-                  const baseVal = baseSpot
-                    ? spotMetricMode === "EV"
-                      ? baseSpot.evBb100
-                      : baseSpot.bb100
-                    : 0;
+                  const actualVal = spot.bb100;
+                  const baseVal = baseSpot ? baseSpot.bb100 : 0;
                   const deltaSample =
                     comparison.isFiltered && baseSpot
                       ? Number((actualVal - baseVal).toFixed(1))
@@ -860,6 +827,15 @@ export default function Pt4AnalyticsDashboard({
                           >
                             {spot.category}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenStudyRoom(spot.id)}
+                            className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-800/80 hover:bg-emerald-600 text-slate-300 hover:text-white border border-slate-700 hover:border-emerald-500 inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                            title={`Abrir tarjetas de estudio de ${spot.name}`}
+                          >
+                            <BookOpen className="w-2.5 h-2.5" />
+                            <span>Tarjetas</span>
+                          </button>
                         </div>
                         <div
                           className={`text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5 ${
@@ -929,28 +905,23 @@ export default function Pt4AnalyticsDashboard({
 
                       {/* 5. bb/100 Actual */}
                       <td className="py-3 px-2.5 text-right font-mono whitespace-nowrap border-l border-slate-800/50">
-                        <div className="flex flex-col items-end">
-                          <div className="flex items-center gap-1">
+                        <div className="flex items-center justify-end gap-1">
+                          <span
+                            className={`font-bold ${
+                              actualVal >= 0 ? "text-emerald-400" : "text-rose-400"
+                            }`}
+                          >
+                            {formatSigned(actualVal)}
+                          </span>
+                          {comparison.isFiltered && deltaSample !== 0 && (
                             <span
-                              className={`font-bold ${
-                                actualVal >= 0 ? "text-emerald-400" : "text-rose-400"
+                              className={`text-[10px] font-semibold ${
+                                deltaSample > 0 ? "text-emerald-400" : "text-rose-400"
                               }`}
                             >
-                              {formatSigned(actualVal)}
+                              ({deltaSample > 0 ? `+${deltaSample}` : deltaSample})
                             </span>
-                            {comparison.isFiltered && deltaSample !== 0 && (
-                              <span
-                                className={`text-[10px] font-semibold ${
-                                  deltaSample > 0 ? "text-emerald-400" : "text-rose-400"
-                                }`}
-                              >
-                                ({deltaSample > 0 ? `+${deltaSample}` : deltaSample})
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[10px] text-slate-500">
-                            {secondaryLabel}: {formatSigned(secondaryVal)}
-                          </span>
+                          )}
                         </div>
                       </td>
 
