@@ -11,7 +11,6 @@ import {
   SpotStat,
   getFilteredSummary,
   calculateSampleComparison,
-  mapPt4SpotToStudySpotId,
 } from "@/data/pt4Analytics";
 import { Position } from "@/data/pokerRanges";
 import {
@@ -27,7 +26,6 @@ import {
   Filter,
   Radio,
   RefreshCw,
-  BookOpen,
 } from "lucide-react";
 
 interface Pt4AnalyticsDashboardProps {
@@ -828,17 +826,6 @@ export default function Pt4AnalyticsDashboard({
                           >
                             {spot.category}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenStudyRoom(mapPt4SpotToStudySpotId(spot.id))
-                            }
-                            className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-800/80 hover:bg-emerald-600 text-slate-300 hover:text-white border border-slate-700 hover:border-emerald-500 inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                            title={`Abrir tarjetas de estudio de ${spot.name}`}
-                          >
-                            <BookOpen className="w-2.5 h-2.5" />
-                            <span>Tarjetas</span>
-                          </button>
                         </div>
                         <div
                           className={`text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5 ${
