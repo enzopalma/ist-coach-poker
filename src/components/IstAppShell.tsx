@@ -689,6 +689,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
     gameQuality: SessionQuality;
     respectedPlan: boolean;
     bbResult: number | null;
+    avgTables?: number;
     durationMinutes: number;
     notes: string;
   }) {
@@ -699,9 +700,14 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
         resolvedBbWon !== null && hands > 0
           ? Number(((resolvedBbWon / hands) * 100).toFixed(1))
           : pendingCooldown.bb100;
+      const resolvedAvgTables =
+        typeof payload.avgTables === "number" && !Number.isNaN(payload.avgTables) && payload.avgTables >= 0
+          ? Number(payload.avgTables.toFixed(1))
+          : pendingCooldown.avgTables;
 
       const savedRecord: SavedSessionRecord = {
         ...pendingCooldown,
+        avgTables: resolvedAvgTables,
         bbWon: resolvedBbWon,
         bb100: resolvedBb100,
         gameQuality: payload.gameQuality,
@@ -726,6 +732,48 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
     const nextHistory = [record, ...sessionHistory];
     setSessionHistory(nextHistory);
     persistSessionHistory(nextHistory);
+  }
+
+  function handleUpdateHistoryRecord(
+    id: string,
+    patch: { avgTables?: number; bbWon?: number | null }
+  ) {
+    const nextHistory = sessionHistory.map((r) => {
+      if (r.id !== id) return r;
+      const nextAvgTables =
+        typeof patch.avgTables === "number" && !Number.isNaN(patch.avgTables) && patch.avgTables >= 0
+          ? Number(patch.avgTables.toFixed(1))
+          : r.avgTables;
+      const nextBbWon = patch.bbWon !== undefined ? patch.bbWon : r.bbWon;
+      const nextBb100 =
+        nextBbWon !== null && r.hands > 0
+          ? Number(((nextBbWon / r.hands) * 100).toFixed(1))
+          : nextBbWon === null
+          ? null
+          : r.bb100;
+      return {
+        ...r,
+        avgTables: nextAvgTables,
+        bbWon: nextBbWon,
+        bb100: nextBb100,
+      };
+    });
+    setSessionHistory(nextHistory);
+    persistSessionHistory(nextHistory);
+  }
+
+  function handleResetLiveTableAverage() {
+    const now = Date.now();
+    setSessionNowMs(now);
+    const liveTables = dbSummary.activeTablesLive ?? baselineSummary.activeTablesLive ?? 0;
+    setLiveSession((prev) => ({
+      ...prev,
+      currentTables: prev.manualTableOverride ? prev.currentTables : liveTables,
+      tableSecondsAccumulated: 0,
+      trackedTableSeconds: 0,
+      tableTimeBreakdown: {},
+      tableSegmentStartedAtMs: prev.isRunning ? now : null,
+    }));
   }
 
   function handleDeleteHistoryRecord(id: string) {
@@ -872,10 +920,12 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
             onResetSession={handleResetSession}
             onSetCurrentTables={handleSetCurrentTables}
             onUseAutoPt4Tables={handleUseAutoPt4Tables}
+            onResetTableAverage={handleResetLiveTableAverage}
             onAdjustManualHands={handleAdjustManualHands}
             onAdjustManualBb={handleAdjustManualBb}
             onSetManualBb={handleSetManualBb}
             onAddManualSession={handleAddManualHistoryRecord}
+            onUpdateSession={handleUpdateHistoryRecord}
             onDeleteSession={handleDeleteHistoryRecord}
             onManualRefreshPt4={() => {
               void refreshLiveStats();

@@ -62,10 +62,12 @@ interface WarmupRoutineProps {
   onResetSession: () => void;
   onSetCurrentTables: (tables: number) => void;
   onUseAutoPt4Tables: () => void;
+  onResetTableAverage?: () => void;
   onAdjustManualHands: (delta: number) => void;
   onAdjustManualBb?: (delta: number) => void;
   onSetManualBb?: (targetTotalBb: number) => void;
   onAddManualSession: (record: SavedSessionRecord) => void;
+  onUpdateSession?: (id: string, patch: { avgTables?: number; bbWon?: number | null }) => void;
   onDeleteSession: (id: string) => void;
   onManualRefreshPt4?: () => void;
   isRefreshingPt4?: boolean;
@@ -86,10 +88,12 @@ export default function WarmupRoutine({
   onResetSession,
   onSetCurrentTables,
   onUseAutoPt4Tables,
+  onResetTableAverage,
   onAdjustManualHands,
   onAdjustManualBb,
   onSetManualBb,
   onAddManualSession,
+  onUpdateSession,
   onDeleteSession,
   onManualRefreshPt4,
   isRefreshingPt4 = false,
@@ -116,6 +120,11 @@ export default function WarmupRoutine({
   const [manualBb, setManualBb] = useState<string>("");
   const [manualQuality, setManualQuality] = useState<SessionQuality>("A_GAME");
   const [manualWarmupStatus, setManualWarmupStatus] = useState<WarmupStatus>("COMPLETED");
+
+  // Edición inline de una sesión del historial (ej: corregir mesas simultáneas o BB)
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editSessionTables, setEditSessionTables] = useState<string>("");
+  const [editSessionBb, setEditSessionBb] = useState<string>("");
 
   const pt4Connected = isLivePt4Source(dbSummary?.source);
 
@@ -832,13 +841,23 @@ export default function WarmupRoutine({
                   <span className="text-[11px] text-slate-400">mesas prom.</span>
                 </div>
 
-                <div className="text-[10px] text-slate-400">
+                <div className="text-[10px] text-slate-400 flex items-center justify-between gap-2">
                   {liveMetrics.avgTables > 0 ? (
                     <span>Promedio simultáneo de esta sesión</span>
                   ) : isReadingPt4TablesAuto ? (
                     <span>Detectando mesas simultáneas en PT4</span>
                   ) : (
                     <span>Promedio de mesas abiertas al mismo tiempo</span>
+                  )}
+                  {onResetTableAverage && liveMetrics.trackedTableSeconds > 0 && (
+                    <button
+                      type="button"
+                      onClick={onResetTableAverage}
+                      className="text-[10px] text-slate-500 hover:text-amber-300 transition-colors shrink-0"
+                      title="Reiniciar solo el promedio de mesas de esta sesión sin perder el reloj ni las manos"
+                    >
+                      Reset prom.
+                    </button>
                   )}
                 </div>
               </div>
@@ -1237,13 +1256,15 @@ export default function WarmupRoutine({
                           ? Number(((rec.bbWon / rec.hands) * 100).toFixed(1))
                           : null;
 
+                      const isEditingRec = editingSessionId === rec.id;
+
                       return (
                         <div
                           key={rec.id}
                           className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                         >
                           <div className="space-y-0.5">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="text-slate-300 font-medium">{dateStr}</span>
                               <span className="text-slate-600">·</span>
                               <span className="text-slate-400 font-mono text-[11px]">
@@ -1280,19 +1301,75 @@ export default function WarmupRoutine({
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-400 font-mono">
-                              {rec.hands.toLocaleString()} manos ·{" "}
-                              <span className="text-amber-300">{rec.handsPerHour} h/hr</span> ·{" "}
-                              <span className="text-indigo-300">
-                                {rec.avgTables.toFixed(1)} mesas simult.
-                              </span>
-                            </div>
+
+                            {isEditingRec ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  if (!onUpdateSession) return;
+                                  const t = Number(editSessionTables.replace(",", "."));
+                                  const bRaw = editSessionBb.trim();
+                                  const b = bRaw === "" ? null : Number(bRaw.replace(",", "."));
+                                  onUpdateSession(rec.id, {
+                                    avgTables: !Number.isNaN(t) && t >= 0 ? t : rec.avgTables,
+                                    bbWon: b === null || !Number.isNaN(b) ? b : rec.bbWon,
+                                  });
+                                  setEditingSessionId(null);
+                                }}
+                                className="flex flex-wrap items-center gap-2 pt-1"
+                              >
+                                <label className="flex items-center gap-1 text-[10px] text-slate-400">
+                                  <span>Mesas:</span>
+                                  <input
+                                    type="number"
+                                    step="0.1"
+                                    min={0}
+                                    max={24}
+                                    value={editSessionTables}
+                                    onChange={(e) => setEditSessionTables(e.target.value)}
+                                    className="w-16 bg-slate-900 border border-indigo-500/60 rounded px-1.5 py-0.5 text-[11px] font-mono text-white"
+                                  />
+                                </label>
+                                <label className="flex items-center gap-1 text-[10px] text-slate-400">
+                                  <span>BB:</span>
+                                  <input
+                                    type="number"
+                                    step="0.1"
+                                    value={editSessionBb}
+                                    onChange={(e) => setEditSessionBb(e.target.value)}
+                                    placeholder="Opcional"
+                                    className="w-20 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[11px] font-mono text-white"
+                                  />
+                                </label>
+                                <button
+                                  type="submit"
+                                  className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-[10px] font-semibold text-white"
+                                >
+                                  Guardar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSessionId(null)}
+                                  className="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-white"
+                                >
+                                  Cancelar
+                                </button>
+                              </form>
+                            ) : (
+                              <div className="text-[11px] text-slate-400 font-mono">
+                                {rec.hands.toLocaleString()} manos ·{" "}
+                                <span className="text-amber-300">{rec.handsPerHour} h/hr</span> ·{" "}
+                                <span className="text-indigo-300">
+                                  {rec.avgTables.toFixed(1)} mesas simult.
+                                </span>
+                              </div>
+                            )}
                             {rec.notes && (
                               <p className="text-[11px] text-slate-400 italic">{rec.notes}</p>
                             )}
                           </div>
 
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-2">
                             <div className="text-right font-mono space-y-0.5">
                               {sessionBb100 !== null ? (
                                 <span
@@ -1330,6 +1407,20 @@ export default function WarmupRoutine({
                                 )}
                               </div>
                             </div>
+                            {onUpdateSession && !isEditingRec && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSessionId(rec.id);
+                                  setEditSessionTables(String(rec.avgTables));
+                                  setEditSessionBb(rec.bbWon !== null ? String(rec.bbWon) : "");
+                                }}
+                                className="p-1 text-slate-500 hover:text-indigo-400 transition-colors"
+                                title="Editar mesas simultáneas o BB de esta sesión"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => onDeleteSession(rec.id)}

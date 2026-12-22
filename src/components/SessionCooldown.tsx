@@ -53,6 +53,7 @@ interface SessionCooldownProps {
     gameQuality: SessionQuality;
     respectedPlan: boolean;
     bbResult: number | null;
+    avgTables?: number;
     durationMinutes: number;
     notes: string;
   }) => void;
@@ -76,6 +77,7 @@ export default function SessionCooldown({
   const [gameQuality, setGameQuality] = useState<SessionQuality>("A_GAME");
   const [respectedPlan, setRespectedPlan] = useState<boolean>(true);
   const [bbResult, setBbResult] = useState<string>("");
+  const [avgTablesInput, setAvgTablesInput] = useState<string>("");
   const [manualHandsInput, setManualHandsInput] = useState<string>("");
   const [manualWarmupStatus, setManualWarmupStatus] = useState<WarmupStatus>("COMPLETED");
   const [durationMinutes, setDurationMinutes] = useState<number>(60);
@@ -101,6 +103,9 @@ export default function SessionCooldown({
     setDurationMinutes(Math.max(1, Math.round(pendingSession.durationSeconds / 60)));
     setBbResult(
       pendingSession.bbWon !== null ? pendingSession.bbWon.toFixed(1) : ""
+    );
+    setAvgTablesInput(
+      pendingSession.avgTables > 0 ? pendingSession.avgTables.toFixed(1) : ""
     );
     setGameQuality("A_GAME");
     setRespectedPlan(true);
@@ -128,6 +133,13 @@ export default function SessionCooldown({
         ? Number(((validBb / hands) * 100).toFixed(1))
         : pendingSession?.bb100 ?? null;
 
+    const parsedAvgTables =
+      avgTablesInput.trim() === "" ? undefined : Number(avgTablesInput.replace(",", "."));
+    const validAvgTables =
+      parsedAvgTables !== undefined && !Number.isNaN(parsedAvgTables) && parsedAvgTables >= 0
+        ? Number(parsedAvgTables.toFixed(1))
+        : pendingSession?.avgTables;
+
     const record: CooldownRecord = {
       id: `cool-${Date.now()}`,
       sessionId: pendingSession?.id,
@@ -145,7 +157,7 @@ export default function SessionCooldown({
         ? {
             hands: pendingSession.hands,
             handsPerHour: pendingSession.handsPerHour,
-            avgTables: pendingSession.avgTables,
+            avgTables: validAvgTables ?? pendingSession.avgTables,
             tableTimeBreakdown: pendingSession.tableTimeBreakdown,
             bb100: computedBb100,
             warmup: pendingSession.warmup,
@@ -156,6 +168,7 @@ export default function SessionCooldown({
                   hands,
                   handsPerHour:
                     durationMinutes > 0 ? Math.round(hands / (durationMinutes / 60)) : undefined,
+                  avgTables: validAvgTables,
                   bb100: computedBb100,
                 }
               : {}),
@@ -182,6 +195,7 @@ export default function SessionCooldown({
         gameQuality,
         respectedPlan,
         bbResult: validBb,
+        avgTables: validAvgTables,
         durationMinutes,
         notes: notes.trim(),
       });
@@ -192,6 +206,7 @@ export default function SessionCooldown({
     setManualOverrideOpen(false);
     setNotes("");
     setBbResult("");
+    setAvgTablesInput("");
     setManualHandsInput("");
   }
 
@@ -509,8 +524,8 @@ export default function SessionCooldown({
                 </div>
               </div>
 
-              {/* Resultado, Manos (manual) y Tiempo */}
-              <div className={`grid gap-3 ${pendingSession ? "grid-cols-2" : "grid-cols-3"}`}>
+              {/* Resultado, Mesas Simultáneas, Manos (manual) y Tiempo */}
+              <div className={`grid gap-3 ${pendingSession ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-4"}`}>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">
                     Balance en BBs {pendingSession?.bbWon !== null && pendingSession ? "(PT4)" : ""}
@@ -521,6 +536,22 @@ export default function SessionCooldown({
                     value={bbResult}
                     onChange={(e) => setBbResult(e.target.value)}
                     placeholder="+150 o -80"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] text-slate-400 block mb-1">
+                    Mesas simult.
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={0}
+                    max={24}
+                    value={avgTablesInput}
+                    onChange={(e) => setAvgTablesInput(e.target.value)}
+                    placeholder="Ej: 4"
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
                   />
                 </div>
@@ -543,7 +574,7 @@ export default function SessionCooldown({
 
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">
-                    Duración (minutos)
+                    Duración (min)
                   </label>
                   <input
                     type="number"
