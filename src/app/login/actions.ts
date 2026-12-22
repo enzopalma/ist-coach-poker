@@ -17,7 +17,7 @@ export async function loginAction(
   if (!getSupabasePublicEnv()) {
     return {
       error:
-        "Supabase Auth no está configurado en el servidor. Agregá NEXT_PUBLIC_SUPABASE_URL y NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.",
+        "Falta activar las variables de acceso en Production (Vercel) y redeployar.",
     };
   }
 

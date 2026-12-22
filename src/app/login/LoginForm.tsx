@@ -147,12 +147,7 @@ export default function LoginForm({
         {/* Alerts */}
         {configError && (
           <div className="mt-4 rounded-lg border border-[#d4943a]/45 bg-[#d4943a]/10 px-3.5 py-2.5 text-xs text-[#ecc488]">
-            Falta configurar{" "}
-            <code className="font-mono text-[11px]">NEXT_PUBLIC_SUPABASE_URL</code> y{" "}
-            <code className="font-mono text-[11px]">
-              NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-            </code>{" "}
-            en el entorno del servidor.
+            El acceso aún se está configurando en el servidor. Verificá las variables de entorno en Production y volvé a desplegar.
           </div>
         )}
 
@@ -315,22 +310,16 @@ export default function LoginForm({
               >
                 Volver
               </button>
-              <button
-                type="submit"
-                disabled={isResetPending}
-                className="flex-1 rounded-lg border border-[#d4943a]/70 bg-[#d4943a] px-4 py-2.5 text-xs font-semibold text-[#0d1117] transition-colors hover:bg-[#dfa24b] disabled:opacity-60"
-              >
-                {isResetPending ? "Enviando enlace..." : "Enviar enlace de recuperación"}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Footer note */}
-        <div className="mt-5 pt-4 border-t border-[#ece7dd]/8 flex items-center justify-between font-mono text-[10px] text-[#ece7dd]/40">
-          <span>SIN REGISTRO PÚBLICO</span>
-          <span>SUPABASE AUTH · SSR</span>
-        </div>
+            <button
+              type="submit"
+              disabled={isResetPending}
+              className="flex-1 rounded-lg border border-[#d4943a]/70 bg-[#d4943a] px-4 py-2.5 text-xs font-semibold text-[#0d1117] transition-colors hover:bg-[#dfa24b] disabled:opacity-60"
+            >
+              {isResetPending ? "Enviando enlace..." : "Enviar enlace de recuperación"}
+            </button>
+          </div>
+        </form>
+      )}
       </motion.div>
     </div>
   );
