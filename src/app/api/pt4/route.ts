@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Client } from "pg";
+import { requireAuthenticatedUser } from "@/lib/supabase/authGuard";
 import { Position } from "@/data/pokerRanges";
 import {
   PositionStats,
@@ -766,7 +767,22 @@ async function handlePt4Request(params: {
   }
 }
 
+function isAllowedPt4Host(host: string): boolean {
+  const normalized = host.trim().toLowerCase();
+  if (process.env.PT4_ALLOW_REMOTE_HOST === "true") return true;
+  const configuredHost = (process.env.PT4_HOST || "localhost").trim().toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "::1" ||
+    normalized === configuredHost
+  );
+}
+
 export async function GET(req: NextRequest) {
+  const auth = await requireAuthenticatedUser();
+  if (!auth.ok) return auth.response;
+
   const sp = req.nextUrl.searchParams;
   const preset = (sp.get("preset") as SampleFilterPreset) || "ALL_TIME";
   const customFrom = sp.get("from") || undefined;
@@ -783,6 +799,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthenticatedUser();
+  if (!auth.ok) return auth.response;
+
   try {
     const body = await req.json();
     const {
@@ -796,6 +815,17 @@ export async function POST(req: NextRequest) {
       sampleFilter,
       includeBaseline = false,
     } = body;
+
+    if (typeof host !== "string" || !isAllowedPt4Host(host)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Host PostgreSQL no permitido por seguridad. Solo se permiten conexiones locales o el host configurado en PT4_HOST.",
+        },
+        { status: 403 }
+      );
+    }
 
     return handlePt4Request({
       config: { host, port: Number(port), database, user, password, playerName },

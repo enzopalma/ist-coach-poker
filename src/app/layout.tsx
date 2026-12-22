@@ -20,6 +20,10 @@ export const metadata: Metadata = {
   title: "IST | Estación de Póker 6-Max · GTO, PT4 & Laboratorio",
   description:
     "Plataforma espacial de estudio y operación de póker 6-Max Cash conectada a PokerTracker 4: Sesión en Vivo, Laboratorio de Manos, Detector de Leaks, Tablas Preflop 13x13 y Sala de Estudio.",
+  robots: {
+    index: false,
+    follow: false,
+  },
 };
 
 export default function RootLayout({

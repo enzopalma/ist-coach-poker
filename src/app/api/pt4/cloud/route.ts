@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { Pt4DatabaseSummary, SampleFilterPreset } from "@/data/pt4Analytics";
 import { fetchCloudPresets, fetchCloudSnapshot, isSupabaseConfigured } from "@/lib/supabaseRest";
+import { isPt4OwnerEmail, requireAuthenticatedUser } from "@/lib/supabase/authGuard";
 
 export const dynamic = "force-dynamic";
 
 const CLOUD_COOKIE_NAME = "ist_cloud_token";
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
 
 function getConfiguredAccessToken(): string {
   return (process.env.CLOUD_ACCESS_TOKEN || "").trim();
@@ -19,23 +21,25 @@ function safeTokenMatch(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function isRequestAuthorized(req: NextRequest): boolean {
+function isRequestAuthorized(req: NextRequest, userEmail: string | undefined): boolean {
+  if (isPt4OwnerEmail(userEmail)) {
+    return true;
+  }
+
   const expected = getConfiguredAccessToken();
-  // Require CLOUD_ACCESS_TOKEN to be configured on the server so stats are never accidentally public.
+  // Require CLOUD_ACCESS_TOKEN (or PT4_OWNER_EMAILS) on the server so stats are never accidentally public.
   if (!expected) return false;
 
   const headerToken = req.headers.get("x-cloud-token") || "";
-  const queryToken = req.nextUrl.searchParams.get("token") || "";
   const cookieToken = req.cookies.get(CLOUD_COOKIE_NAME)?.value || "";
 
-  return (
-    safeTokenMatch(headerToken, expected) ||
-    safeTokenMatch(cookieToken, expected) ||
-    safeTokenMatch(queryToken, expected)
-  );
+  return safeTokenMatch(headerToken, expected) || safeTokenMatch(cookieToken, expected);
 }
 
 export async function GET(req: NextRequest) {
+  const auth = await requireAuthenticatedUser();
+  if (!auth.ok) return auth.response;
+
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
       {
@@ -44,29 +48,29 @@ export async function GET(req: NextRequest) {
         error:
           "Faltan SUPABASE_URL y SUPABASE_SECRET_KEY en las variables de entorno del servidor.",
       },
-      { status: 503 }
+      { status: 503, headers: NO_STORE_HEADERS }
     );
   }
 
-  if (!getConfiguredAccessToken()) {
+  if (!getConfiguredAccessToken() && !isPt4OwnerEmail(auth.user.email)) {
     return NextResponse.json(
       {
         ok: false,
         notConfigured: true,
         error: "Falta configurar CLOUD_ACCESS_TOKEN en las variables de entorno del servidor.",
       },
-      { status: 503 }
+      { status: 503, headers: NO_STORE_HEADERS }
     );
   }
 
-  if (!isRequestAuthorized(req)) {
+  if (!isRequestAuthorized(req, auth.user.email)) {
     return NextResponse.json(
       {
         ok: false,
         requiresAuth: true,
         error: "Ingresa tu clave privada de acceso para ver tus estadísticas en la nube.",
       },
-      { status: 401 }
+      { status: 401, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -133,6 +137,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthenticatedUser();
+  if (!auth.ok) return auth.response;
+
   try {
     const body = await req.json();
     const action = body?.action;

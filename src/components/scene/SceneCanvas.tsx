@@ -9,7 +9,8 @@ import {
   useSpring,
   useTransform,
 } from "framer-motion";
-import { Database } from "lucide-react";
+import { Database, LogOut } from "lucide-react";
+import { logoutAction } from "@/app/login/actions";
 import IstanbulBackdrop from "./IstanbulBackdrop";
 import StationNode, { StationLiveSummary } from "./StationNode";
 import StationOverlay from "./StationOverlay";
@@ -32,6 +33,7 @@ interface SceneCanvasProps {
   dbLabel: string;
   dbHandsLabel: string;
   dbTone: "live" | "amber" | "neutral";
+  userEmail?: string;
   onOpenDbModal: () => void;
   disableEscape?: boolean;
   renderStationContent: (stationId: StationId, subViewId: string) => React.ReactNode;
@@ -49,6 +51,7 @@ export default function SceneCanvas({
   dbLabel,
   dbHandsLabel,
   dbTone,
+  userEmail,
   onOpenDbModal,
   disableEscape,
   renderStationContent,
@@ -208,6 +211,21 @@ export default function SceneCanvas({
             </div>
             <Database className="h-3.5 w-3.5 text-[#ece7dd]/45 group-hover:text-[#d4943a] transition-colors" />
           </button>
+
+          {userEmail && (
+            <form action={logoutAction} className="flex items-center">
+              <button
+                type="submit"
+                className="group flex items-center gap-2 rounded-lg border border-[#ece7dd]/12 bg-[#151b23]/90 px-2.5 py-1.5 text-left transition-colors hover:border-rose-500/45"
+                title={`Sesión iniciada como ${userEmail} — Cerrar sesión`}
+              >
+                <span className="hidden lg:inline max-w-[140px] truncate font-mono text-[10px] text-[#ece7dd]/65 group-hover:text-[#ece7dd]">
+                  {userEmail}
+                </span>
+                <LogOut className="h-3.5 w-3.5 text-[#ece7dd]/45 group-hover:text-rose-300 transition-colors" />
+              </button>
+            </form>
+          )}
         </div>
       </motion.div>
 
