@@ -2,6 +2,60 @@ import { Pt4DatabaseSummary } from "@/data/pt4Analytics";
 
 export type SessionQuality = "A_GAME" | "B_GAME" | "C_GAME";
 
+export type WarmupStatus = "COMPLETED" | "PARTIAL" | "SKIPPED";
+
+export interface WarmupSnapshot {
+  status: WarmupStatus;
+  completedCount: number;
+  totalCount: number;
+}
+
+export interface WarmupChecklistItem {
+  id: string;
+  label: string;
+  completed: boolean;
+}
+
+export const DEFAULT_WARMUP_ITEMS: WarmupChecklistItem[] = [
+  {
+    id: "item-1",
+    label: "Celular en silencio / Modo no molestar y redes cerradas",
+    completed: false,
+  },
+  {
+    id: "item-2",
+    label: "Botella de agua o hidratación lista en el escritorio",
+    completed: false,
+  },
+  {
+    id: "item-3",
+    label: "Poker Tracker 4 y HUD abiertos y sincronizados",
+    completed: false,
+  },
+  {
+    id: "item-4",
+    label: "Aceptación de la varianza: enfocado 100% en decisiones EV+",
+    completed: false,
+  },
+  {
+    id: "item-5",
+    label: "Respetar sizings de rolleo (4bb + 1bb/limper) vs recreacionales",
+    completed: false,
+  },
+  {
+    id: "item-6",
+    label: "Diferenciar 3-bet pots IP vs OOP: agredir IP y disciplina OOP",
+    completed: false,
+  },
+  {
+    id: "item-7",
+    label: "Compromiso de respetar el Stop-Loss y parar si hay fatiga",
+    completed: false,
+  },
+];
+
+export const WARMUP_ITEMS_STORAGE_KEY = "ist-coach-warmup-items-v3";
+
 export interface Pt4AnchorSnapshot {
   source: "POSTGRES_LIVE" | "SUPABASE_CLOUD";
   playerName: string;
@@ -52,6 +106,7 @@ export interface SavedSessionRecord {
   gameQuality?: SessionQuality;
   respectedPlan?: boolean;
   notes?: string;
+  warmup?: WarmupSnapshot;
 }
 
 export interface PendingCooldownSession {
@@ -69,6 +124,7 @@ export interface PendingCooldownSession {
   evBb100: number | null;
   netWonUsd: number | null;
   source: "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "MANUAL";
+  warmup?: WarmupSnapshot;
 }
 
 export interface TableBreakdownEntry {
@@ -394,9 +450,43 @@ export function persistPendingCooldown(pending: PendingCooldownSession | null): 
   }
 }
 
+export function loadWarmupItems(): WarmupChecklistItem[] {
+  try {
+    const raw = localStorage.getItem(WARMUP_ITEMS_STORAGE_KEY);
+    if (!raw) return DEFAULT_WARMUP_ITEMS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed as WarmupChecklistItem[];
+    }
+    return DEFAULT_WARMUP_ITEMS;
+  } catch {
+    return DEFAULT_WARMUP_ITEMS;
+  }
+}
+
+export function persistWarmupItems(items: WarmupChecklistItem[]): void {
+  try {
+    localStorage.setItem(WARMUP_ITEMS_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignorar errores de cuota
+  }
+}
+
+export function computeWarmupSnapshot(items: WarmupChecklistItem[]): WarmupSnapshot {
+  const totalCount = items.length;
+  const completedCount = items.filter((it) => it.completed).length;
+  const status: WarmupStatus =
+    totalCount > 0 && completedCount === totalCount
+      ? "COMPLETED"
+      : completedCount > 0
+      ? "PARTIAL"
+      : "SKIPPED";
+  return { status, completedCount, totalCount };
+}
+
 export function computeDifferentialBuckets(
   records: SavedSessionRecord[],
-  mode: "TABLES" | "HANDS"
+  mode: "TABLES" | "HANDS" | "WARMUP"
 ): DifferentialBucket[] {
   const specs =
     mode === "TABLES"
@@ -422,7 +512,8 @@ export function computeDifferentialBuckets(
             match: (r: SavedSessionRecord) => r.avgTables >= 7.5,
           },
         ]
-      : [
+      : mode === "HANDS"
+      ? [
           {
             id: "h-short",
             label: "< 250 manos",
@@ -442,6 +533,23 @@ export function computeDifferentialBuckets(
             id: "h-marathon",
             label: "900+ manos",
             match: (r: SavedSessionRecord) => r.hands >= 900,
+          },
+        ]
+      : [
+          {
+            id: "w-completed",
+            label: "Warm-up completo",
+            match: (r: SavedSessionRecord) => r.warmup?.status === "COMPLETED",
+          },
+          {
+            id: "w-partial",
+            label: "Warm-up incompleto",
+            match: (r: SavedSessionRecord) => r.warmup?.status === "PARTIAL",
+          },
+          {
+            id: "w-skipped",
+            label: "Sin warm-up",
+            match: (r: SavedSessionRecord) => r.warmup?.status === "SKIPPED",
           },
         ];
 

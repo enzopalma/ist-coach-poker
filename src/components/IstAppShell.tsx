@@ -26,10 +26,13 @@ import ExploitGuide from "@/components/ExploitGuide";
 import Pt4ConnectionModal from "@/components/Pt4ConnectionModal";
 import {
   ActiveSessionState,
+  DEFAULT_WARMUP_ITEMS,
   PendingCooldownSession,
   SavedSessionRecord,
   SessionQuality,
+  WarmupChecklistItem,
   computeLiveSessionMetrics,
+  computeWarmupSnapshot,
   createInitialSessionState,
   extractPt4Anchor,
   flushTableSegment,
@@ -39,9 +42,11 @@ import {
   loadActiveSession,
   loadPendingCooldown,
   loadSessionHistory,
+  loadWarmupItems,
   persistActiveSession,
   persistPendingCooldown,
   persistSessionHistory,
+  persistWarmupItems,
 } from "@/lib/sessionTracker";
 import SceneCanvas from "@/components/scene/SceneCanvas";
 import { StationId } from "@/components/scene/sceneConfig";
@@ -113,6 +118,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
   );
   const [sessionHistory, setSessionHistory] = useState<SavedSessionRecord[]>([]);
   const [pendingCooldown, setPendingCooldown] = useState<PendingCooldownSession | null>(null);
+  const [warmupItems, setWarmupItems] = useState<WarmupChecklistItem[]>(DEFAULT_WARMUP_ITEMS);
   const [sessionNowMs, setSessionNowMs] = useState<number>(() => Date.now());
   const sessionHydratedRef = useRef(false);
 
@@ -354,6 +360,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
       setLiveSession(loadActiveSession());
       setSessionHistory(loadSessionHistory());
       setPendingCooldown(loadPendingCooldown());
+      setWarmupItems(loadWarmupItems());
       setSessionNowMs(Date.now());
       sessionHydratedRef.current = true;
     } catch {
@@ -618,6 +625,11 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
     }));
   }
 
+  function handleUpdateWarmupItems(nextItems: WarmupChecklistItem[]) {
+    setWarmupItems(nextItems);
+    persistWarmupItems(nextItems);
+  }
+
   function handleFinishSessionToCooldown() {
     const now = Date.now();
     const metrics = computeLiveSessionMetrics(liveSession, now);
@@ -642,6 +654,11 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
       breakdownRecord[String(entry.tables)] = entry.seconds;
     }
 
+    // Guardar estado del warm-up de esta sesión y resetear checklist para la próxima
+    const warmupSnapshot = computeWarmupSnapshot(warmupItems);
+    const resetWarmup = warmupItems.map((it) => ({ ...it, completed: false }));
+    handleUpdateWarmupItems(resetWarmup);
+
     const pending: PendingCooldownSession = {
       id: `sess-${now}`,
       startedAtIso:
@@ -658,6 +675,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
       evBb100: resolvedEvBb100,
       netWonUsd: hasPt4Bb ? liveSession.pt4NetWonUsd : null,
       source,
+      warmup: warmupSnapshot,
     };
 
     setPendingCooldown(pending);
@@ -846,6 +864,8 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
             liveMetrics={liveMetrics}
             sessionHistory={sessionHistory}
             pendingCooldown={pendingCooldown}
+            warmupItems={warmupItems}
+            onUpdateWarmupItems={handleUpdateWarmupItems}
             onToggleTimer={handleToggleSessionTimer}
             onFinishSession={handleFinishSessionToCooldown}
             onGoToCooldown={() => openStation("cooldown")}

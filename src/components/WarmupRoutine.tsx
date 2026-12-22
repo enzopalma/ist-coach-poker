@@ -30,61 +30,21 @@ import {
 import { Pt4DatabaseSummary } from "@/data/pt4Analytics";
 import {
   ActiveSessionState,
+  DEFAULT_WARMUP_ITEMS,
   LiveSessionMetrics,
   PendingCooldownSession,
   SavedSessionRecord,
   SessionQuality,
+  WarmupChecklistItem,
+  WarmupSnapshot,
+  WarmupStatus,
   computeDifferentialBuckets,
+  computeWarmupSnapshot,
   formatClock,
   formatDurationShort,
   isLivePt4Source,
 } from "@/lib/sessionTracker";
 
-interface ChecklistItem {
-  id: string;
-  label: string;
-  completed: boolean;
-}
-
-const DEFAULT_ITEMS: ChecklistItem[] = [
-  {
-    id: "item-1",
-    label: "Celular en silencio / Modo no molestar y redes cerradas",
-    completed: false,
-  },
-  {
-    id: "item-2",
-    label: "Botella de agua o hidratación lista en el escritorio",
-    completed: false,
-  },
-  {
-    id: "item-3",
-    label: "Poker Tracker 4 y HUD abiertos y sincronizados",
-    completed: false,
-  },
-  {
-    id: "item-4",
-    label: "Aceptación de la varianza: enfocado 100% en decisiones EV+",
-    completed: false,
-  },
-  {
-    id: "item-5",
-    label: "Respetar sizings de rolleo (4bb + 1bb/limper) vs recreacionales",
-    completed: false,
-  },
-  {
-    id: "item-6",
-    label: "Diferenciar 3-bet pots IP vs OOP: agredir IP y disciplina OOP",
-    completed: false,
-  },
-  {
-    id: "item-7",
-    label: "Compromiso de respetar el Stop-Loss y parar si hay fatiga",
-    completed: false,
-  },
-];
-
-const STORAGE_ITEMS_KEY = "ist-coach-warmup-items-v3";
 const HIDE_WINRATE_STORAGE_KEY = "ist-coach-hide-session-winrate-v1";
 
 interface WarmupRoutineProps {
@@ -94,6 +54,8 @@ interface WarmupRoutineProps {
   liveMetrics: LiveSessionMetrics;
   sessionHistory: SavedSessionRecord[];
   pendingCooldown: PendingCooldownSession | null;
+  warmupItems: WarmupChecklistItem[];
+  onUpdateWarmupItems: (items: WarmupChecklistItem[]) => void;
   onToggleTimer: () => void;
   onFinishSession: () => void;
   onGoToCooldown: () => void;
@@ -116,6 +78,8 @@ export default function WarmupRoutine({
   liveMetrics,
   sessionHistory,
   pendingCooldown,
+  warmupItems,
+  onUpdateWarmupItems,
   onToggleTimer,
   onFinishSession,
   onGoToCooldown,
@@ -130,8 +94,8 @@ export default function WarmupRoutine({
   onManualRefreshPt4,
   isRefreshingPt4 = false,
 }: WarmupRoutineProps) {
-  // Checklist
-  const [items, setItems] = useState<ChecklistItem[]>(DEFAULT_ITEMS);
+  // Checklist (estado sincronizado con la sesión desde IstAppShell)
+  const items = warmupItems;
   const [newItemText, setNewItemText] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
@@ -144,26 +108,20 @@ export default function WarmupRoutine({
 
   // Panel de Diferencial e Historial
   const [analyticsTab, setAnalyticsTab] = useState<"DIFFERENTIAL" | "HISTORY">("DIFFERENTIAL");
-  const [diffMode, setDiffMode] = useState<"TABLES" | "HANDS">("TABLES");
+  const [diffMode, setDiffMode] = useState<"TABLES" | "HANDS" | "WARMUP">("TABLES");
   const [showManualLogForm, setShowManualLogForm] = useState(false);
   const [manualMinutes, setManualMinutes] = useState<string>("60");
   const [manualHands, setManualHands] = useState<string>("320");
   const [manualAvgTables, setManualAvgTables] = useState<string>("4.5");
   const [manualBb, setManualBb] = useState<string>("");
   const [manualQuality, setManualQuality] = useState<SessionQuality>("A_GAME");
+  const [manualWarmupStatus, setManualWarmupStatus] = useState<WarmupStatus>("COMPLETED");
 
   const pt4Connected = isLivePt4Source(dbSummary?.source);
 
-  // Cargar checklist y preferencia de ocultar winrate de localStorage
+  // Cargar preferencia de ocultar winrate de localStorage
   useEffect(() => {
     try {
-      const savedItems = localStorage.getItem(STORAGE_ITEMS_KEY);
-      if (savedItems) {
-        const parsed = JSON.parse(savedItems);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setItems(parsed);
-        }
-      }
       const savedHide = localStorage.getItem(HIDE_WINRATE_STORAGE_KEY);
       if (savedHide === "1") {
         setHideWinrate(true);
@@ -195,13 +153,8 @@ export default function WarmupRoutine({
     setManualBbDraft("");
   }
 
-  function saveItems(newItems: ChecklistItem[]) {
-    setItems(newItems);
-    try {
-      localStorage.setItem(STORAGE_ITEMS_KEY, JSON.stringify(newItems));
-    } catch {
-      // Ignorar
-    }
+  function saveItems(newItems: WarmupChecklistItem[]) {
+    onUpdateWarmupItems(newItems);
   }
 
   function toggleItem(id: string) {
@@ -222,7 +175,7 @@ export default function WarmupRoutine({
     if (editingId === id) setEditingId(null);
   }
 
-  function startEditing(item: ChecklistItem) {
+  function startEditing(item: WarmupChecklistItem) {
     setEditingId(item.id);
     setEditingText(item.label);
   }
@@ -255,7 +208,7 @@ export default function WarmupRoutine({
         "¿Quieres restablecer la lista a los ítems recomendados por defecto?"
       )
     ) {
-      saveItems(DEFAULT_ITEMS);
+      saveItems(DEFAULT_WARMUP_ITEMS);
     }
   }
 
@@ -272,6 +225,17 @@ export default function WarmupRoutine({
     const parsedBb = manualBb.trim() === "" ? null : Number(manualBb.replace(",", "."));
     const validBb = parsedBb !== null && !Number.isNaN(parsedBb) ? parsedBb : null;
     const now = Date.now();
+    const totalWarmup = items.length;
+    const manualWarmup: WarmupSnapshot = {
+      status: manualWarmupStatus,
+      completedCount:
+        manualWarmupStatus === "COMPLETED"
+          ? totalWarmup
+          : manualWarmupStatus === "PARTIAL"
+          ? Math.max(1, Math.floor(totalWarmup / 2))
+          : 0,
+      totalCount: totalWarmup,
+    };
 
     onAddManualSession({
       id: `sess-manual-${now}`,
@@ -288,6 +252,7 @@ export default function WarmupRoutine({
       netWonUsd: null,
       source: "MANUAL",
       gameQuality: manualQuality,
+      warmup: manualWarmup,
     });
 
     setShowManualLogForm(false);
@@ -352,8 +317,9 @@ export default function WarmupRoutine({
     };
   }, [sessionHistory]);
 
-  const completedCount = items.filter((i) => i.completed).length;
-  const totalCount = items.length;
+  const liveWarmup = computeWarmupSnapshot(items);
+  const completedCount = liveWarmup.completedCount;
+  const totalCount = liveWarmup.totalCount;
   const clock = formatClock(liveMetrics.elapsedSeconds);
   const canSaveOrReset = liveMetrics.elapsedSeconds > 0 || liveMetrics.totalHands > 0;
   const startedLabel = liveSession.startedAtIso
@@ -406,6 +372,26 @@ export default function WarmupRoutine({
                     : canSaveOrReset
                     ? "En pausa"
                     : "Listo"}
+                </span>
+
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium border flex items-center gap-1 ${
+                    liveWarmup.status === "COMPLETED"
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                      : liveWarmup.status === "PARTIAL"
+                      ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                      : "bg-slate-900 text-slate-400 border-slate-700/80"
+                  }`}
+                  title="El estado del warm-up se guarda con esta sesión y se reinicia al terminarla"
+                >
+                  <Flame className="w-2.5 h-2.5" />
+                  <span>
+                    {liveWarmup.status === "COMPLETED"
+                      ? `Warm-up OK (${completedCount}/${totalCount})`
+                      : liveWarmup.status === "PARTIAL"
+                      ? `Warm-up ${completedCount}/${totalCount}`
+                      : `Sin warm-up (0/${totalCount})`}
+                  </span>
                 </span>
               </div>
 
@@ -962,6 +948,17 @@ export default function WarmupRoutine({
                     >
                       Por Cantidad de Manos
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiffMode("WARMUP")}
+                      className={`px-2.5 py-1 rounded-lg border transition-colors ${
+                        diffMode === "WARMUP"
+                          ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/40 font-semibold"
+                          : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                      }`}
+                    >
+                      Por Warm-up
+                    </button>
                   </div>
 
                   <button
@@ -978,7 +975,7 @@ export default function WarmupRoutine({
                     onSubmit={handleSubmitManualLog}
                     className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5"
                   >
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                       <div>
                         <label className="text-[10px] text-slate-400 block mb-1">Duración (min)</label>
                         <input
@@ -1033,6 +1030,18 @@ export default function WarmupRoutine({
                           <option value="A_GAME">A-Game</option>
                           <option value="B_GAME">B-Game</option>
                           <option value="C_GAME">C-Game</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-1">Warm-up</label>
+                        <select
+                          value={manualWarmupStatus}
+                          onChange={(e) => setManualWarmupStatus(e.target.value as WarmupStatus)}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white"
+                        >
+                          <option value="COMPLETED">Completo</option>
+                          <option value="PARTIAL">Incompleto</option>
+                          <option value="SKIPPED">Sin warm-up</option>
                         </select>
                       </div>
                     </div>
@@ -1248,6 +1257,23 @@ export default function WarmupRoutine({
                                   {rec.gameQuality.replace("_", " ")}
                                 </span>
                               )}
+                              {rec.warmup && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
+                                    rec.warmup.status === "COMPLETED"
+                                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                                      : rec.warmup.status === "PARTIAL"
+                                      ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                                      : "bg-rose-500/15 text-rose-300 border-rose-500/35"
+                                  }`}
+                                >
+                                  {rec.warmup.status === "COMPLETED"
+                                    ? `✓ Warm-up (${rec.warmup.completedCount}/${rec.warmup.totalCount})`
+                                    : rec.warmup.status === "PARTIAL"
+                                    ? `⚠ Warm-up incompleto (${rec.warmup.completedCount}/${rec.warmup.totalCount})`
+                                    : `✗ Sin warm-up (${rec.warmup.completedCount}/${rec.warmup.totalCount})`}
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-400 font-mono">
                               {rec.hands.toLocaleString()} manos ·{" "}
@@ -1352,16 +1378,36 @@ export default function WarmupRoutine({
               </div>
             </div>
 
-            {/* Barra de progreso */}
-            <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
-              <div
-                className={`h-full transition-all duration-300 ${
-                  completedCount === totalCount ? "bg-emerald-500" : "bg-amber-500"
-                }`}
-                style={{
-                  width: `${totalCount > 0 ? (completedCount / totalCount) * 100 : 0}%`,
-                }}
-              />
+            {/* Barra de progreso + vinculación con la sesión */}
+            <div className="space-y-1.5">
+              <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    completedCount === totalCount && totalCount > 0 ? "bg-emerald-500" : "bg-amber-500"
+                  }`}
+                  style={{
+                    width: `${totalCount > 0 ? (completedCount / totalCount) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10px]">
+                <span
+                  className={
+                    liveWarmup.status === "COMPLETED"
+                      ? "text-emerald-400 font-medium"
+                      : liveWarmup.status === "PARTIAL"
+                      ? "text-amber-300"
+                      : "text-slate-500"
+                  }
+                >
+                  {liveWarmup.status === "COMPLETED"
+                    ? "✓ Warm-up completo para esta sesión"
+                    : liveWarmup.status === "PARTIAL"
+                    ? `⚠ Warm-up incompleto (${completedCount}/${totalCount})`
+                    : "Sin marcar todavía"}
+                </span>
+                <span className="text-slate-500">Se reinicia al terminar sesión</span>
+              </div>
             </div>
 
             {/* Lista de Ítems Editables */}

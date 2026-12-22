@@ -16,10 +16,13 @@ import {
   Layers,
   Zap,
   X,
+  Flame,
 } from "lucide-react";
 import {
   PendingCooldownSession,
   SessionQuality,
+  WarmupSnapshot,
+  WarmupStatus,
   formatDurationShort,
 } from "@/lib/sessionTracker";
 
@@ -36,6 +39,7 @@ export interface CooldownRecord {
   avgTables?: number;
   tableTimeBreakdown?: Record<string, number>;
   bb100?: number | null;
+  warmup?: WarmupSnapshot;
   notes: string;
 }
 
@@ -73,6 +77,7 @@ export default function SessionCooldown({
   const [respectedPlan, setRespectedPlan] = useState<boolean>(true);
   const [bbResult, setBbResult] = useState<string>("");
   const [manualHandsInput, setManualHandsInput] = useState<string>("");
+  const [manualWarmupStatus, setManualWarmupStatus] = useState<WarmupStatus>("COMPLETED");
   const [durationMinutes, setDurationMinutes] = useState<number>(60);
   const [notes, setNotes] = useState<string>("");
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
@@ -143,15 +148,23 @@ export default function SessionCooldown({
             avgTables: pendingSession.avgTables,
             tableTimeBreakdown: pendingSession.tableTimeBreakdown,
             bb100: computedBb100,
+            warmup: pendingSession.warmup,
           }
-        : hands
-        ? {
-            hands,
-            handsPerHour:
-              durationMinutes > 0 ? Math.round(hands / (durationMinutes / 60)) : undefined,
-            bb100: computedBb100,
-          }
-        : {}),
+        : {
+            ...(hands
+              ? {
+                  hands,
+                  handsPerHour:
+                    durationMinutes > 0 ? Math.round(hands / (durationMinutes / 60)) : undefined,
+                  bb100: computedBb100,
+                }
+              : {}),
+            warmup: {
+              status: manualWarmupStatus,
+              completedCount: manualWarmupStatus === "COMPLETED" ? 1 : 0,
+              totalCount: 1,
+            },
+          }),
       notes: notes.trim(),
     };
 
@@ -402,6 +415,32 @@ export default function SessionCooldown({
                         ` (${pendingSession.evBb100 >= 0 ? "+" : ""}${pendingSession.evBb100} EV bb/100)`}
                     </div>
                   )}
+
+                  {pendingSession.warmup && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-800/80 text-[10px]">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold border ${
+                          pendingSession.warmup.status === "COMPLETED"
+                            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                            : pendingSession.warmup.status === "PARTIAL"
+                            ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                            : "bg-rose-500/15 text-rose-300 border-rose-500/35"
+                        }`}
+                      >
+                        <Flame className="w-3 h-3" />
+                        <span>
+                          {pendingSession.warmup.status === "COMPLETED"
+                            ? `Warm-up completo (${pendingSession.warmup.completedCount}/${pendingSession.warmup.totalCount})`
+                            : pendingSession.warmup.status === "PARTIAL"
+                            ? `Warm-up incompleto (${pendingSession.warmup.completedCount}/${pendingSession.warmup.totalCount})`
+                            : `Sin warm-up (${pendingSession.warmup.completedCount}/${pendingSession.warmup.totalCount})`}
+                        </span>
+                      </span>
+                      <span className="text-slate-500">
+                        Checklist reiniciado para la próxima sesión
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -530,6 +569,37 @@ export default function SessionCooldown({
                 </div>
               </div>
 
+              {/* Warm-up en cierre manual */}
+              {!pendingSession && (
+                <div>
+                  <label className="text-[11px] text-slate-400 block mb-1.5">
+                    ¿Hiciste el Warm-up antes de esta sesión?
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: "COMPLETED", label: "✓ Completo", active: "bg-emerald-500/20 text-emerald-300 border-emerald-500/50" },
+                        { id: "PARTIAL", label: "⚠ Incompleto", active: "bg-amber-500/20 text-amber-300 border-amber-500/50" },
+                        { id: "SKIPPED", label: "✗ Sin warm-up", active: "bg-rose-500/20 text-rose-300 border-rose-500/50" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setManualWarmupStatus(opt.id)}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          manualWarmupStatus === opt.id
+                            ? opt.active
+                            : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Reflexión o Nota */}
               <div>
                 <label className="text-[11px] text-slate-400 block mb-1">
@@ -603,6 +673,30 @@ export default function SessionCooldown({
                         >
                           {rec.gameQuality.replace("_", " ")}
                         </span>
+
+                        {rec.warmup && (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                              rec.warmup.status === "COMPLETED"
+                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                                : rec.warmup.status === "PARTIAL"
+                                ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                                : "bg-rose-500/15 text-rose-300 border-rose-500/35"
+                            }`}
+                          >
+                            {rec.warmup.status === "COMPLETED"
+                              ? rec.warmup.totalCount > 1
+                                ? `✓ Warm-up (${rec.warmup.completedCount}/${rec.warmup.totalCount})`
+                                : "✓ Warm-up completo"
+                              : rec.warmup.status === "PARTIAL"
+                              ? rec.warmup.totalCount > 1
+                                ? `⚠ Warm-up incompleto (${rec.warmup.completedCount}/${rec.warmup.totalCount})`
+                                : "⚠ Warm-up incompleto"
+                              : rec.warmup.totalCount > 1
+                              ? `✗ Sin warm-up (${rec.warmup.completedCount}/${rec.warmup.totalCount})`
+                              : "✗ Sin warm-up"}
+                          </span>
+                        )}
 
                         <span className="text-slate-400 text-[11px]">{rec.date}</span>
                         <span className="text-slate-600">·</span>
