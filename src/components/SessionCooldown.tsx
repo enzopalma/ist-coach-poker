@@ -72,6 +72,7 @@ export default function SessionCooldown({
   const [gameQuality, setGameQuality] = useState<SessionQuality>("A_GAME");
   const [respectedPlan, setRespectedPlan] = useState<boolean>(true);
   const [bbResult, setBbResult] = useState<string>("");
+  const [manualHandsInput, setManualHandsInput] = useState<string>("");
   const [durationMinutes, setDurationMinutes] = useState<number>(60);
   const [notes, setNotes] = useState<string>("");
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
@@ -110,7 +111,13 @@ export default function SessionCooldown({
     const validBb = parsedBb !== null && !Number.isNaN(parsedBb) ? parsedBb : null;
     const numericBb = validBb ?? 0;
 
-    const hands = pendingSession?.hands;
+    const parsedManualHands =
+      manualHandsInput.trim() === "" ? undefined : Math.max(0, Math.round(Number(manualHandsInput)));
+    const hands =
+      pendingSession?.hands ??
+      (parsedManualHands && !Number.isNaN(parsedManualHands) && parsedManualHands > 0
+        ? parsedManualHands
+        : undefined);
     const computedBb100 =
       validBb !== null && typeof hands === "number" && hands > 0
         ? Number(((validBb / hands) * 100).toFixed(1))
@@ -135,6 +142,13 @@ export default function SessionCooldown({
             handsPerHour: pendingSession.handsPerHour,
             avgTables: pendingSession.avgTables,
             tableTimeBreakdown: pendingSession.tableTimeBreakdown,
+            bb100: computedBb100,
+          }
+        : hands
+        ? {
+            hands,
+            handsPerHour:
+              durationMinutes > 0 ? Math.round(hands / (durationMinutes / 60)) : undefined,
             bb100: computedBb100,
           }
         : {}),
@@ -165,6 +179,7 @@ export default function SessionCooldown({
     setManualOverrideOpen(false);
     setNotes("");
     setBbResult("");
+    setManualHandsInput("");
   }
 
   function deleteRecord(id: string) {
@@ -183,6 +198,16 @@ export default function SessionCooldown({
         .map(([t, s]) => `${t}m (${formatDurationShort(s)})`)
         .join(" · ")
     : null;
+
+  const previewBbNum =
+    bbResult.trim() === "" ? pendingSession?.bbWon ?? null : Number(bbResult.replace(",", "."));
+  const previewBbValid =
+    previewBbNum !== null && !Number.isNaN(previewBbNum) ? previewBbNum : null;
+  const previewHands = pendingSession?.hands ?? 0;
+  const previewBb100 =
+    previewBbValid !== null && previewHands > 0
+      ? Number(((previewBbValid / previewHands) * 100).toFixed(1))
+      : pendingSession?.bb100 ?? null;
 
   return (
     <div className="w-full space-y-6">
@@ -316,11 +341,27 @@ export default function SessionCooldown({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                     <div className="bg-slate-900/80 rounded-lg py-1.5 px-2 border border-slate-800">
                       <span className="text-[10px] text-slate-400 block">Manos</span>
                       <span className="text-sm font-bold font-mono text-white">
                         {pendingSession.hands.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="bg-slate-900/80 rounded-lg py-1.5 px-2 border border-slate-800">
+                      <span className="text-[10px] text-slate-400 block">bb/100</span>
+                      <span
+                        className={`text-sm font-bold font-mono ${
+                          previewBb100 === null
+                            ? "text-slate-400"
+                            : previewBb100 >= 0
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                        }`}
+                      >
+                        {previewBb100 !== null
+                          ? `${previewBb100 >= 0 ? "+" : ""}${previewBb100.toFixed(1)}`
+                          : "—"}
                       </span>
                     </div>
                     <div className="bg-slate-900/80 rounded-lg py-1.5 px-2 border border-slate-800">
@@ -442,8 +483,8 @@ export default function SessionCooldown({
                 </div>
               </div>
 
-              {/* Resultado y Tiempo */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Resultado, Manos (manual) y Tiempo */}
+              <div className={`grid gap-3 ${pendingSession ? "grid-cols-2" : "grid-cols-3"}`}>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">
                     Balance en BBs {pendingSession?.bbWon !== null && pendingSession ? "(PT4)" : ""}
@@ -457,6 +498,22 @@ export default function SessionCooldown({
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
                   />
                 </div>
+
+                {!pendingSession && (
+                  <div>
+                    <label className="text-[11px] text-slate-400 block mb-1">
+                      Manos (para bb/100)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={manualHandsInput}
+                      onChange={(e) => setManualHandsInput(e.target.value)}
+                      placeholder="Ej: 450"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">
@@ -565,24 +622,42 @@ export default function SessionCooldown({
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <div className="text-right font-mono">
-                          <span
-                            className={`font-bold ${
-                              rec.bbResult > 0
-                                ? "text-emerald-400"
-                                : rec.bbResult < 0
-                                ? "text-rose-400"
-                                : "text-slate-400"
-                            }`}
-                          >
-                            {rec.bbResult > 0 ? `+${rec.bbResult}` : rec.bbResult} BB
-                          </span>
-                          {typeof rec.bb100 === "number" && (
-                            <span className="text-[10px] text-slate-400 ml-1.5">
-                              ({rec.bb100 >= 0 ? "+" : ""}
-                              {rec.bb100} bb/100)
-                            </span>
-                          )}
+                        <div className="text-right font-mono space-y-0.5">
+                          {(() => {
+                            const computedRecBb100 =
+                              typeof rec.bb100 === "number"
+                                ? rec.bb100
+                                : typeof rec.hands === "number" && rec.hands > 0
+                                ? Number(((rec.bbResult / rec.hands) * 100).toFixed(1))
+                                : null;
+                            return (
+                              <>
+                                {computedRecBb100 !== null && (
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                                      computedRecBb100 >= 0
+                                        ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                                        : "bg-rose-500/15 text-rose-300 border-rose-500/35"
+                                    }`}
+                                  >
+                                    {computedRecBb100 >= 0 ? "+" : ""}
+                                    {computedRecBb100.toFixed(1)} bb/100
+                                  </span>
+                                )}
+                                <span
+                                  className={`block text-[11px] font-bold ${
+                                    rec.bbResult > 0
+                                      ? "text-emerald-400"
+                                      : rec.bbResult < 0
+                                      ? "text-rose-400"
+                                      : "text-slate-400"
+                                  }`}
+                                >
+                                  {rec.bbResult > 0 ? `+${rec.bbResult}` : rec.bbResult} BB
+                                </span>
+                              </>
+                            );
+                          })()}
                         </div>
                         <button
                           onClick={() => deleteRecord(rec.id)}

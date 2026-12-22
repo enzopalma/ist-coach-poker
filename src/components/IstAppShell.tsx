@@ -602,11 +602,25 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
     });
   }
 
+  function handleAdjustManualBb(delta: number) {
+    setLiveSession((prev) => ({
+      ...prev,
+      manualBbOffset: Number(((prev.manualBbOffset || 0) + delta).toFixed(1)),
+    }));
+  }
+
+  function handleSetManualBb(targetTotalBb: number) {
+    setLiveSession((prev) => ({
+      ...prev,
+      manualBbOffset: Number((targetTotalBb - prev.pt4BbWon).toFixed(1)),
+    }));
+  }
+
   function handleFinishSessionToCooldown() {
     const now = Date.now();
     const metrics = computeLiveSessionMetrics(liveSession, now);
     const hasPt4Bb = liveSession.pt4Hands > 0;
-    const resolvedBbWon = hasPt4Bb ? liveSession.pt4BbWon : null;
+    const resolvedBbWon = metrics.hasWinrateData ? metrics.totalBbWon : null;
     const resolvedEvBbWon = hasPt4Bb ? liveSession.pt4EvBbWon : null;
     const resolvedBb100 =
       resolvedBbWon !== null && metrics.totalHands > 0
@@ -837,6 +851,8 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
             onSetCurrentTables={handleSetCurrentTables}
             onUseAutoPt4Tables={handleUseAutoPt4Tables}
             onAdjustManualHands={handleAdjustManualHands}
+            onAdjustManualBb={handleAdjustManualBb}
+            onSetManualBb={handleSetManualBb}
             onAddManualSession={handleAddManualHistoryRecord}
             onDeleteSession={handleDeleteHistoryRecord}
             onManualRefreshPt4={() => {

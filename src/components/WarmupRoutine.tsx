@@ -24,6 +24,8 @@ import {
   History,
   TrendingUp,
   Sparkles,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Pt4DatabaseSummary } from "@/data/pt4Analytics";
 import {
@@ -83,6 +85,7 @@ const DEFAULT_ITEMS: ChecklistItem[] = [
 ];
 
 const STORAGE_ITEMS_KEY = "ist-coach-warmup-items-v3";
+const HIDE_WINRATE_STORAGE_KEY = "ist-coach-hide-session-winrate-v1";
 
 interface WarmupRoutineProps {
   dbSummary?: Pt4DatabaseSummary;
@@ -98,6 +101,8 @@ interface WarmupRoutineProps {
   onSetCurrentTables: (tables: number) => void;
   onUseAutoPt4Tables: () => void;
   onAdjustManualHands: (delta: number) => void;
+  onAdjustManualBb?: (delta: number) => void;
+  onSetManualBb?: (targetTotalBb: number) => void;
   onAddManualSession: (record: SavedSessionRecord) => void;
   onDeleteSession: (id: string) => void;
   onManualRefreshPt4?: () => void;
@@ -118,6 +123,8 @@ export default function WarmupRoutine({
   onSetCurrentTables,
   onUseAutoPt4Tables,
   onAdjustManualHands,
+  onAdjustManualBb,
+  onSetManualBb,
   onAddManualSession,
   onDeleteSession,
   onManualRefreshPt4,
@@ -129,8 +136,11 @@ export default function WarmupRoutine({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
 
-  // Ajuste manual opcional de manos
+  // Ajuste manual opcional de manos y BB + visibilidad tipo contraseña del winrate
   const [showManualAdjust, setShowManualAdjust] = useState(false);
+  const [showManualBbAdjust, setShowManualBbAdjust] = useState(false);
+  const [manualBbDraft, setManualBbDraft] = useState("");
+  const [hideWinrate, setHideWinrate] = useState(false);
 
   // Panel de Diferencial e Historial
   const [analyticsTab, setAnalyticsTab] = useState<"DIFFERENTIAL" | "HISTORY">("DIFFERENTIAL");
@@ -144,7 +154,7 @@ export default function WarmupRoutine({
 
   const pt4Connected = isLivePt4Source(dbSummary?.source);
 
-  // Cargar checklist de localStorage
+  // Cargar checklist y preferencia de ocultar winrate de localStorage
   useEffect(() => {
     try {
       const savedItems = localStorage.getItem(STORAGE_ITEMS_KEY);
@@ -154,10 +164,36 @@ export default function WarmupRoutine({
           setItems(parsed);
         }
       }
+      const savedHide = localStorage.getItem(HIDE_WINRATE_STORAGE_KEY);
+      if (savedHide === "1") {
+        setHideWinrate(true);
+      }
     } catch {
       // Ignorar errores de parsing
     }
   }, []);
+
+  function toggleHideWinrate() {
+    setHideWinrate((prev) => {
+      const next = !prev;
+      if (next) setShowManualBbAdjust(false);
+      try {
+        localStorage.setItem(HIDE_WINRATE_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignorar
+      }
+      return next;
+    });
+  }
+
+  function handleApplyManualBbDraft(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onSetManualBb) return;
+    const parsed = Number(manualBbDraft.replace(",", "."));
+    if (Number.isNaN(parsed)) return;
+    onSetManualBb(parsed);
+    setManualBbDraft("");
+  }
 
   function saveItems(newItems: ChecklistItem[]) {
     setItems(newItems);
@@ -292,6 +328,29 @@ export default function WarmupRoutine({
     const diff = Number(((best.bb100 ?? 0) - (worst.bb100 ?? 0)).toFixed(1));
     return { best, worst, diff };
   }, [differentialBuckets]);
+
+  // Resumen global del historial de sesiones (para mostrar bb/100 agregado)
+  const historySummary = useMemo(() => {
+    if (sessionHistory.length === 0) return null;
+    let totalHands = 0;
+    let handsWithBb = 0;
+    let totalBbWon = 0;
+    for (const s of sessionHistory) {
+      totalHands += s.hands;
+      if (typeof s.bbWon === "number" && s.hands > 0) {
+        handsWithBb += s.hands;
+        totalBbWon += s.bbWon;
+      }
+    }
+    const overallBb100 =
+      handsWithBb > 0 ? Number(((totalBbWon / handsWithBb) * 100).toFixed(1)) : null;
+    return {
+      totalHands,
+      handsWithBb,
+      totalBbWon: Number(totalBbWon.toFixed(1)),
+      overallBb100,
+    };
+  }, [sessionHistory]);
 
   const completedCount = items.filter((i) => i.completed).length;
   const totalCount = items.length;
@@ -484,8 +543,8 @@ export default function WarmupRoutine({
               </div>
             )}
 
-            {/* 3 Métricas Reales en Vivo: Manos, Manos/Hora, Mesas Promedio (ponderado por minutos) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* 4 Métricas Reales en Vivo: Manos, Manos/Hora, Mesas Promedio y Winrate Sesión (ocultable) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* 1. Manos de Sesión */}
               <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3.5 flex flex-col justify-between space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
@@ -530,7 +589,166 @@ export default function WarmupRoutine({
                 )}
               </div>
 
-              {/* 2. Manos / Hora */}
+              {/* 2. Winrate de Sesión (bb/100) — Ocultable cual contraseña */}
+              <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3.5 flex flex-col justify-between space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span className="flex items-center gap-1 font-medium">
+                    <TrendingUp
+                      className={`w-3 h-3 ${
+                        hideWinrate
+                          ? "text-slate-500"
+                          : liveMetrics.bb100 !== null && liveMetrics.bb100 < 0
+                          ? "text-rose-400"
+                          : "text-emerald-400"
+                      }`}
+                    />
+                    Winrate Sesión
+                  </span>
+
+                  <div className="flex items-center gap-1.5">
+                    {!hideWinrate && (onAdjustManualBb || onSetManualBb) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowManualBbAdjust((v) => !v)}
+                        className="text-[10px] text-slate-500 hover:text-slate-300 transition-colors"
+                        title="Ajustar BB manualmente"
+                      >
+                        {pt4Connected ? "Auto ±" : "Manual ±"}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={toggleHideWinrate}
+                      title={
+                        hideWinrate
+                          ? "Mostrar winrate de la sesión"
+                          : "Ocultar winrate como contraseña"
+                      }
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium transition-colors ${
+                        hideWinrate
+                          ? "bg-slate-800/90 border-slate-700 text-slate-200 hover:bg-slate-700"
+                          : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700"
+                      }`}
+                    >
+                      {hideWinrate ? (
+                        <>
+                          <Eye className="w-3 h-3" />
+                          <span>Ver</span>
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="w-3 h-3" />
+                          <span>Ocultar</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {hideWinrate ? (
+                  <>
+                    <div className="flex items-baseline gap-1.5 select-none">
+                      <span
+                        aria-label="Winrate oculto"
+                        className="text-2xl sm:text-3xl font-black font-mono text-slate-400 tracking-widest tabular-nums"
+                      >
+                        ••••••
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-500">bb/100</span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 flex items-center justify-between font-mono select-none">
+                      <span>Balance: •••• BB</span>
+                      <span>EV: ••••</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-baseline gap-1.5">
+                      <span
+                        className={`text-2xl sm:text-3xl font-black font-mono tabular-nums ${
+                          liveMetrics.bb100 === null
+                            ? "text-slate-300"
+                            : liveMetrics.bb100 >= 0
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                        }`}
+                      >
+                        {liveMetrics.bb100 !== null
+                          ? `${liveMetrics.bb100 >= 0 ? "+" : ""}${liveMetrics.bb100.toFixed(1)}`
+                          : "—"}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-400">bb/100</span>
+                    </div>
+
+                    {showManualBbAdjust && onAdjustManualBb ? (
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="flex items-center gap-1">
+                          {[-50, -10, +10, +50].map((delta) => (
+                            <button
+                              key={delta}
+                              type="button"
+                              onClick={() => onAdjustManualBb(delta)}
+                              className="flex-1 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-slate-300 hover:text-white transition-colors"
+                            >
+                              {delta > 0 ? `+${delta}` : delta}
+                            </button>
+                          ))}
+                        </div>
+                        {onSetManualBb && (
+                          <form onSubmit={handleApplyManualBbDraft} className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              step="0.1"
+                              value={manualBbDraft}
+                              onChange={(e) => setManualBbDraft(e.target.value)}
+                              placeholder={`BB actual (${liveMetrics.totalBbWon})`}
+                              className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-[10px] font-mono text-white focus:outline-none focus:border-indigo-500"
+                            />
+                            <button
+                              type="submit"
+                              className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-[10px] font-semibold text-white"
+                            >
+                              OK
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-slate-400 flex items-center justify-between gap-2 font-mono">
+                        {liveMetrics.hasWinrateData ? (
+                          <>
+                            <span
+                              className={`font-semibold ${
+                                liveMetrics.totalBbWon >= 0 ? "text-emerald-400" : "text-rose-400"
+                              }`}
+                            >
+                              {liveMetrics.totalBbWon >= 0 ? "+" : ""}
+                              {liveMetrics.totalBbWon.toFixed(1)} BB
+                            </span>
+                            {liveMetrics.evBb100 !== null ? (
+                              <span className="text-sky-300">
+                                EV {liveMetrics.evBb100 >= 0 ? "+" : ""}
+                                {liveMetrics.evBb100.toFixed(1)} bb/100
+                              </span>
+                            ) : (
+                              <span className="text-slate-500 font-sans">Manual</span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="font-sans text-slate-500">
+                            {pt4Connected
+                              ? "Se calcula automáticamente con PT4"
+                              : "Tocá «Manual ±» para cargar BB"}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* 3. Manos / Hora */}
               <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3.5 flex flex-col justify-between space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
                   <span className="flex items-center gap-1 font-medium">
@@ -583,7 +801,7 @@ export default function WarmupRoutine({
                 </div>
               </div>
 
-              {/* 3. Mesas en Promedio (ponderado por minutos con cada cantidad abierta) */}
+              {/* 4. Mesas en Promedio (ponderado por minutos con cada cantidad abierta) */}
               <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3.5 flex flex-col justify-between space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
                   <span className="flex items-center gap-1 font-medium">
@@ -626,37 +844,6 @@ export default function WarmupRoutine({
                 </div>
               </div>
             </div>
-
-            {/* Franja de resultado real en vivo si PT4 ya trackeó manos en esta sesión */}
-            {liveSession.pt4Hands > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs">
-                <span className="text-slate-400 text-[11px] flex items-center gap-1.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-                  Resultado de esta sesión (PT4):
-                </span>
-                <div className="flex items-center gap-3 font-mono text-[11px]">
-                  <span
-                    className={`font-bold ${
-                      liveSession.pt4BbWon >= 0 ? "text-emerald-400" : "text-rose-400"
-                    }`}
-                  >
-                    {liveSession.pt4BbWon >= 0 ? "+" : ""}
-                    {liveSession.pt4BbWon.toFixed(1)} BB
-                    {liveMetrics.bb100 !== null && (
-                      <span className="text-slate-400 font-normal ml-1">
-                        ({liveMetrics.bb100 >= 0 ? "+" : ""}
-                        {liveMetrics.bb100} bb/100)
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-slate-700">·</span>
-                  <span className="text-sky-300">
-                    EV: {liveSession.pt4EvBbWon >= 0 ? "+" : ""}
-                    {liveSession.pt4EvBbWon.toFixed(1)} BB
-                  </span>
-                </div>
-              </div>
-            )}
 
             {/* Barra inferior: Mesas abiertas en este momento (Auto PT4 o ajuste rápido) */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70 text-[11px]">
@@ -969,100 +1156,166 @@ export default function WarmupRoutine({
                 )}
               </div>
             ) : (
-              /* Historial de Sesiones Guardadas */
-              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-                {sessionHistory.length === 0 ? (
-                  <p className="text-xs text-slate-500 text-center py-6">
-                    Todavía no guardaste ninguna sesión.
-                  </p>
-                ) : (
-                  sessionHistory.map((rec) => {
-                    const dateStr = new Date(rec.endedAtIso).toLocaleDateString("es-ES", {
-                      day: "2-digit",
-                      month: "short",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    });
-                    const breakdownText = rec.tableTimeBreakdown
-                      ? Object.entries(rec.tableTimeBreakdown)
-                          .sort((a, b) => Number(a[0]) - Number(b[0]))
-                          .map(([t, s]) => `${t}m: ${formatDurationShort(s)}`)
-                          .join(" · ")
-                      : null;
+              /* Historial de Sesiones Guardadas con bb/100 destacado por sesión */
+              <div className="space-y-3">
+                {historySummary && (
+                  <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-400">
+                      Acumulado ({sessionHistory.length}{" "}
+                      {sessionHistory.length === 1 ? "sesión" : "sesiones"} ·{" "}
+                      <strong className="text-slate-200 font-mono">
+                        {historySummary.totalHands.toLocaleString()}
+                      </strong>{" "}
+                      manos)
+                    </span>
+                    <div className="flex items-center gap-2.5 font-mono">
+                      {historySummary.overallBb100 !== null ? (
+                        <>
+                          <span
+                            className={`font-bold ${
+                              historySummary.totalBbWon >= 0 ? "text-emerald-400" : "text-rose-400"
+                            }`}
+                          >
+                            {historySummary.totalBbWon >= 0 ? "+" : ""}
+                            {historySummary.totalBbWon} BB
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-bold border ${
+                              historySummary.overallBb100 >= 0
+                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                                : "bg-rose-500/15 text-rose-300 border-rose-500/35"
+                            }`}
+                          >
+                            {historySummary.overallBb100 >= 0 ? "+" : ""}
+                            {historySummary.overallBb100.toFixed(1)} bb/100
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">Sin BB registradas</span>
+                      )}
+                    </div>
+                  </div>
+                )}
 
-                    return (
-                      <div
-                        key={rec.id}
-                        className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="text-slate-300 font-medium">{dateStr}</span>
-                            <span className="text-slate-600">·</span>
-                            <span className="text-slate-400 font-mono text-[11px]">
-                              {formatDurationShort(rec.durationSeconds)}
-                            </span>
-                            {rec.gameQuality && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                                  rec.gameQuality === "A_GAME"
-                                    ? "bg-emerald-500/20 text-emerald-300"
-                                    : rec.gameQuality === "B_GAME"
-                                    ? "bg-amber-500/20 text-amber-300"
-                                    : "bg-rose-500/20 text-rose-300"
-                                }`}
-                              >
-                                {rec.gameQuality.replace("_", " ")}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-400 font-mono">
-                            {rec.hands.toLocaleString()} manos ·{" "}
-                            <span className="text-amber-300">{rec.handsPerHour} h/hr</span> ·{" "}
-                            <span className="text-indigo-300">{rec.avgTables} mesas prom.</span>
-                          </div>
-                          {breakdownText && (
-                            <div className="text-[10px] text-slate-500 font-mono">
-                              Detalle mesas: {breakdownText}
-                            </div>
-                          )}
-                          {rec.notes && (
-                            <p className="text-[11px] text-slate-400 italic">{rec.notes}</p>
-                          )}
-                        </div>
+                <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                  {sessionHistory.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-6">
+                      Todavía no guardaste ninguna sesión.
+                    </p>
+                  ) : (
+                    sessionHistory.map((rec) => {
+                      const dateStr = new Date(rec.endedAtIso).toLocaleDateString("es-ES", {
+                        day: "2-digit",
+                        month: "short",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      });
+                      const breakdownText = rec.tableTimeBreakdown
+                        ? Object.entries(rec.tableTimeBreakdown)
+                            .sort((a, b) => Number(a[0]) - Number(b[0]))
+                            .map(([t, s]) => `${t}m: ${formatDurationShort(s)}`)
+                            .join(" · ")
+                        : null;
+                      const sessionBb100 =
+                        rec.bb100 !== null
+                          ? rec.bb100
+                          : rec.bbWon !== null && rec.hands > 0
+                          ? Number(((rec.bbWon / rec.hands) * 100).toFixed(1))
+                          : null;
 
-                        <div className="flex items-center gap-2.5">
-                          {rec.bbWon !== null && (
-                            <div className="text-right font-mono">
-                              <span
-                                className={`font-bold block ${
-                                  rec.bbWon >= 0 ? "text-emerald-400" : "text-rose-400"
-                                }`}
-                              >
-                                {rec.bbWon >= 0 ? "+" : ""}
-                                {rec.bbWon} BB
+                      return (
+                        <div
+                          key={rec.id}
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="text-slate-300 font-medium">{dateStr}</span>
+                              <span className="text-slate-600">·</span>
+                              <span className="text-slate-400 font-mono text-[11px]">
+                                {formatDurationShort(rec.durationSeconds)}
                               </span>
-                              {rec.bb100 !== null && (
-                                <span className="text-[10px] text-slate-400">
-                                  {rec.bb100 >= 0 ? "+" : ""}
-                                  {rec.bb100} bb/100
+                              {rec.gameQuality && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                    rec.gameQuality === "A_GAME"
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : rec.gameQuality === "B_GAME"
+                                      ? "bg-amber-500/20 text-amber-300"
+                                      : "bg-rose-500/20 text-rose-300"
+                                  }`}
+                                >
+                                  {rec.gameQuality.replace("_", " ")}
                                 </span>
                               )}
                             </div>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onDeleteSession(rec.id)}
-                            className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
-                            title="Eliminar sesión"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                            <div className="text-[11px] text-slate-400 font-mono">
+                              {rec.hands.toLocaleString()} manos ·{" "}
+                              <span className="text-amber-300">{rec.handsPerHour} h/hr</span> ·{" "}
+                              <span className="text-indigo-300">{rec.avgTables} mesas prom.</span>
+                            </div>
+                            {breakdownText && (
+                              <div className="text-[10px] text-slate-500 font-mono">
+                                Detalle mesas: {breakdownText}
+                              </div>
+                            )}
+                            {rec.notes && (
+                              <p className="text-[11px] text-slate-400 italic">{rec.notes}</p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2.5">
+                            <div className="text-right font-mono space-y-0.5">
+                              {sessionBb100 !== null ? (
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                                    sessionBb100 >= 0
+                                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                                      : "bg-rose-500/15 text-rose-300 border-rose-500/35"
+                                  }`}
+                                >
+                                  {sessionBb100 >= 0 ? "+" : ""}
+                                  {sessionBb100.toFixed(1)} bb/100
+                                </span>
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded-md text-[10px] text-slate-500 bg-slate-900 border border-slate-800">
+                                  — bb/100
+                                </span>
+                              )}
+
+                              <div className="text-[10px] flex items-center justify-end gap-1.5">
+                                {rec.bbWon !== null && (
+                                  <span
+                                    className={
+                                      rec.bbWon >= 0 ? "text-emerald-400/90" : "text-rose-400/90"
+                                    }
+                                  >
+                                    {rec.bbWon >= 0 ? "+" : ""}
+                                    {rec.bbWon} BB
+                                  </span>
+                                )}
+                                {rec.evBb100 !== null && (
+                                  <span className="text-sky-300/90">
+                                    · EV {rec.evBb100 >= 0 ? "+" : ""}
+                                    {rec.evBb100.toFixed(1)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSession(rec.id)}
+                              className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
+                              title="Eliminar sesión"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })
-                )}
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
           </div>

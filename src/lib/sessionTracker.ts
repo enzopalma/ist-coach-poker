@@ -28,6 +28,7 @@ export interface ActiveSessionState {
   pt4Hands: number;
   manualHandsOffset: number;
   pt4BbWon: number;
+  manualBbOffset: number;
   pt4EvBbWon: number;
   pt4NetWonUsd: number;
   lastPt4Anchor: Pt4AnchorSnapshot | null;
@@ -84,6 +85,8 @@ export interface LiveSessionMetrics {
   trackedTableSeconds: number;
   tableBreakdown: TableBreakdownEntry[];
   isCalibrating: boolean;
+  totalBbWon: number;
+  hasWinrateData: boolean;
   bb100: number | null;
   evBb100: number | null;
 }
@@ -122,6 +125,7 @@ export function createInitialSessionState(initialTables = 0): ActiveSessionState
     pt4Hands: 0,
     manualHandsOffset: 0,
     pt4BbWon: 0,
+    manualBbOffset: 0,
     pt4EvBbWon: 0,
     pt4NetWonUsd: 0,
     lastPt4Anchor: null,
@@ -250,9 +254,16 @@ export function computeLiveSessionMetrics(
 
   const isCalibrating = totalHands > 0 && elapsedSeconds > 0 && elapsedSeconds < 120;
 
+  const manualBbOffset =
+    typeof session.manualBbOffset === "number" && !Number.isNaN(session.manualBbOffset)
+      ? session.manualBbOffset
+      : 0;
+  const totalBbWon = Number((session.pt4BbWon + manualBbOffset).toFixed(2));
+  const hasWinrateData = session.pt4Hands > 0 || manualBbOffset !== 0;
+
   const bb100 =
-    session.pt4Hands > 0
-      ? Number(((session.pt4BbWon / session.pt4Hands) * 100).toFixed(1))
+    totalHands > 0 && hasWinrateData
+      ? Number(((totalBbWon / totalHands) * 100).toFixed(1))
       : null;
 
   const evBb100 =
@@ -269,6 +280,8 @@ export function computeLiveSessionMetrics(
     trackedTableSeconds: Math.round(liveTrackedSecs),
     tableBreakdown,
     isCalibrating,
+    totalBbWon,
+    hasWinrateData,
     bb100,
     evBb100,
   };
@@ -321,6 +334,10 @@ export function loadActiveSession(): ActiveSessionState {
         parsed.tableTimeBreakdown && typeof parsed.tableTimeBreakdown === "object"
           ? parsed.tableTimeBreakdown
           : {},
+      manualBbOffset:
+        typeof parsed.manualBbOffset === "number" && !Number.isNaN(parsed.manualBbOffset)
+          ? parsed.manualBbOffset
+          : 0,
     };
   } catch {
     return createInitialSessionState();
