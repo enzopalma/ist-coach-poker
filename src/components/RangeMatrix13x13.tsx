@@ -11,17 +11,12 @@ import {
 } from "@/data/pokerRanges";
 import { RangeOverride, rangeToText, Frequencies } from "@/data/spots";
 import {
-  Sparkles,
-  AlertTriangle,
-  CheckCircle2,
-  Info,
   Edit3,
   Save,
   RotateCcw,
   Trash2,
   Check,
   Sliders,
-  Paintbrush,
 } from "lucide-react";
 
 interface RangeMatrix13x13Props {
@@ -29,6 +24,8 @@ interface RangeMatrix13x13Props {
   onSaveOverride?: (ov: RangeOverride) => void;
   onResetOverride?: () => void;
   isOverridden?: boolean;
+  /** Optional spot selector / botonera rendered cleanly in the right column */
+  spotControls?: React.ReactNode;
 }
 
 type MatrixViewMode = "GTO" | "PT4_HERO" | "DIFF";
@@ -120,6 +117,7 @@ export default function RangeMatrix13x13({
   onSaveOverride,
   onResetOverride,
   isOverridden,
+  spotControls,
 }: RangeMatrix13x13Props) {
   const [viewMode, setViewMode] = useState<MatrixViewMode>("GTO");
   const [filter, setFilter] = useState<HandFilter>("ALL");
@@ -264,26 +262,6 @@ export default function RangeMatrix13x13({
     allIn: 0,
     fold: 100,
   };
-  const activeHero = scenario.pt4HeroFrequencies[selectedHand] || {
-    raise: 0,
-    call: 0,
-    allIn: 0,
-    fold: 100,
-  };
-
-  const raiseLabel =
-    scenario.category === "RFI"
-      ? `Open Raise (${scenario.sizing})`
-      : scenario.category === "VS_OPEN"
-      ? `3-Bet (${scenario.sizing.replace("3-Bet a ", "")})`
-      : scenario.category === "VS_3BET"
-      ? `4-Bet (${scenario.sizing})`
-      : scenario.category === "VS_4BET"
-      ? `5-Bet / All-In (${scenario.sizing})`
-      : scenario.category === "SQUEEZE"
-      ? `Squeeze (${scenario.sizing.replace("Squeeze a ", "")})`
-      : `Iso-Raise (${scenario.sizing.replace("Iso-Raise a ", "")})`;
-
   function matchesFilter(
     hand: string,
     gto: HandFrequencies,
@@ -304,9 +282,6 @@ export default function RangeMatrix13x13({
     }
     return true;
   }
-
-  const selectedDiffRaise = activeHero.raise - activeGto.raise;
-  const selectedDiffCall = activeHero.call - activeGto.call;
 
   // Cálculo en vivo de combos y porcentajes
   let livePlayedCombos = 0;
@@ -335,340 +310,47 @@ export default function RangeMatrix13x13({
   const liveAllInPct = ((liveAllInCombos / 1326) * 100).toFixed(1);
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-      {/* Columna Izquierda: Matriz 13x13 & Herramientas */}
-      <div className="xl:col-span-8 bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
-        {/* Barra Superior */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
-          {!isEditing ? (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleStartEditing}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors flex items-center gap-1.5 shadow-sm"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>Editar Tabla</span>
-              </button>
-
-              {isOverridden && (
-                <span className="px-2.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                  Rango personalizado activo
-                </span>
-              )}
-
-              {saveSuccess && (
-                <span className="text-xs text-emerald-400 font-semibold flex items-center gap-1">
-                  <Check className="w-3.5 h-3.5" /> ¡Guardado con éxito!
-                </span>
-              )}
-            </div>
-          ) : (
-            /* Barra de Controles en Modo Edición */
-            <div className="w-full space-y-3 bg-slate-950 p-3 rounded-xl border border-indigo-500/50">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-indigo-400 animate-pulse" />
-                  <span className="text-xs font-bold text-white uppercase tracking-wider">
-                    Modo Editor: Haz clic o arrastra sobre las manos
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleClearAll}
-                    className="px-2.5 py-1 rounded text-xs text-slate-400 hover:text-rose-400 hover:bg-slate-900 border border-slate-800 transition-colors flex items-center gap-1"
-                    title="Vaciar tabla para empezar de cero"
-                  >
-                    <Trash2 className="w-3 h-3" /> Limpiar
-                  </button>
-
-                  {isOverridden && onResetOverride && (
-                    <button
-                      onClick={handleResetDefault}
-                      className="px-2.5 py-1 rounded text-xs text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800 transition-colors flex items-center gap-1"
-                      title="Restablecer al original"
-                    >
-                      <RotateCcw className="w-3 h-3" /> Restablecer
-                    </button>
-                  )}
-
-                  <button
-                    onClick={handleCancelEditing}
-                    className="px-3 py-1 rounded text-xs text-slate-400 hover:text-white bg-slate-900 border border-slate-700 transition-colors"
-                  >
-                    Cancelar
-                  </button>
-
-                  <button
-                    onClick={handleSaveEditing}
-                    className="px-4 py-1 rounded text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-sm transition-colors flex items-center gap-1"
-                  >
-                    <Save className="w-3.5 h-3.5" /> Guardar Tabla
-                  </button>
-                </div>
-              </div>
-
-              {/* Selector de Pinceles Rápidos */}
-              <div className="space-y-1.5 pt-2 border-t border-slate-900">
-                <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                  <span>Selecciona el Pincel Activo:</span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveBrush("CUSTOM")}
-                    className={`flex items-center gap-1 px-2 py-0.5 rounded transition-colors ${
-                      activeBrush === "CUSTOM"
-                        ? "bg-indigo-600 text-white font-bold"
-                        : "hover:text-white"
-                    }`}
-                  >
-                    <Sliders className="w-3 h-3" /> Pincel Personalizado (%)
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      "RAISE_100",
-                      "CALL_100",
-                      "ALLIN_100",
-                      "ALLIN_50_RAISE_50",
-                      "ALLIN_50_CALL_50",
-                      "ALLIN_50_FOLD_50",
-                      "RAISE_50_CALL_50",
-                      "RAISE_50_FOLD_50",
-                      "CALL_50_FOLD_50",
-                      "FOLD_100",
-                    ] as (Exclude<BrushPreset, "CUSTOM">)[]
-                  ).map((preset) => {
-                    const cfg = PRESET_DEFINITIONS[preset];
-                    const isSelected = activeBrush === preset;
-
-                    return (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setActiveBrush(preset)}
-                        className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-all flex items-center gap-1.5 ${
-                          isSelected
-                            ? `${cfg.badgeStyle} ring-2 ring-white scale-105 shadow-md`
-                            : "bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700"
-                        }`}
-                      >
-                        {/* Mini preview visual del pincel */}
-                        {preset === "ALLIN_50_RAISE_50" ? (
-                          <span
-                            className="w-2.5 h-2.5 rounded-sm inline-block border border-white/50"
-                            style={{
-                              background:
-                                "linear-gradient(to right, #881337 50%, #f43f5e 50%)",
-                            }}
-                          />
-                        ) : preset === "ALLIN_50_CALL_50" ? (
-                          <span
-                            className="w-2.5 h-2.5 rounded-sm inline-block border border-white/50"
-                            style={{
-                              background:
-                                "linear-gradient(to right, #881337 50%, #10b981 50%)",
-                            }}
-                          />
-                        ) : preset === "ALLIN_50_FOLD_50" ? (
-                          <span
-                            className="w-2.5 h-2.5 rounded-sm inline-block border border-white/50"
-                            style={{
-                              background:
-                                "linear-gradient(to right, #881337 50%, #0f172a 50%)",
-                            }}
-                          />
-                        ) : preset === "RAISE_50_CALL_50" ? (
-                          <span
-                            className="w-2.5 h-2.5 rounded-sm inline-block border border-white/50"
-                            style={{
-                              background:
-                                "linear-gradient(to right, #f43f5e 50%, #10b981 50%)",
-                            }}
-                          />
-                        ) : preset === "RAISE_50_FOLD_50" ? (
-                          <span
-                            className="w-2.5 h-2.5 rounded-sm inline-block border border-white/50"
-                            style={{
-                              background:
-                                "linear-gradient(to right, #f43f5e 50%, #0f172a 50%)",
-                            }}
-                          />
-                        ) : preset === "CALL_50_FOLD_50" ? (
-                          <span
-                            className="w-2.5 h-2.5 rounded-sm inline-block border border-white/50"
-                            style={{
-                              background:
-                                "linear-gradient(to right, #10b981 50%, #0f172a 50%)",
-                            }}
-                          />
-                        ) : preset === "ALLIN_100" ? (
-                          <span className="w-2.5 h-2.5 rounded-sm bg-red-950 border border-red-700 inline-block" />
-                        ) : preset === "RAISE_100" ? (
-                          <span className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" />
-                        ) : preset === "CALL_100" ? (
-                          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
-                        ) : (
-                          <span className="w-2.5 h-2.5 rounded-sm bg-slate-950 border border-slate-700 inline-block" />
-                        )}
-                        <span>{cfg.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Si está activo el Pincel Personalizado (%) */}
-                {activeBrush === "CUSTOM" && (
-                  <div className="bg-slate-900 p-2.5 rounded-lg border border-slate-800 flex flex-wrap items-center gap-4 text-xs mt-2">
-                    <span className="text-indigo-300 font-semibold">
-                      Configura el Pincel a Medida:
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-red-300">All-In:</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={10}
-                        value={customAllIn}
-                        onChange={(e) =>
-                          setCustomAllIn(Math.max(0, Math.min(100, Number(e.target.value))))
-                        }
-                        className="w-12 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-white font-mono"
-                      />
-                      <span>%</span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-rose-300">Raise:</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={10}
-                        value={customRaise}
-                        onChange={(e) =>
-                          setCustomRaise(Math.max(0, Math.min(100, Number(e.target.value))))
-                        }
-                        className="w-12 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-white font-mono"
-                      />
-                      <span>%</span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-emerald-300">Call:</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={10}
-                        value={customCall}
-                        onChange={(e) =>
-                          setCustomCall(Math.max(0, Math.min(100, Number(e.target.value))))
-                        }
-                        className="w-12 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-white font-mono"
-                      />
-                      <span>%</span>
-                    </div>
-
-                    <div className="text-[11px] text-slate-400">
-                      Fold:{" "}
-                      <strong className="text-slate-200">
-                        {Math.max(0, 100 - customAllIn - customRaise - customCall)}%
-                      </strong>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Vistas Referencia / PT4 (fuera de edición) */}
-          {!isEditing && (
-            <div className="flex flex-wrap items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
-              <button
-                onClick={() => setViewMode("GTO")}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  viewMode === "GTO"
-                    ? "bg-slate-700 text-white"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                Rango {isOverridden ? "Personalizado" : "GTO Referencia"}
-              </button>
-              <button
-                onClick={() => setViewMode("PT4_HERO")}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  viewMode === "PT4_HERO"
-                    ? "bg-indigo-600 text-white"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                Mi Rango PT4
-              </button>
-              <button
-                onClick={() => setViewMode("DIFF")}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
-                  viewMode === "DIFF"
-                    ? "bg-amber-500 text-slate-950"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Comparar Leaks
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Leyenda y Contador en Vivo */}
-        <div className="flex flex-wrap items-center justify-between gap-4 text-xs">
-          <div className="flex flex-wrap items-center gap-4">
-            {/* Raise */}
-            <div className="flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded-sm bg-rose-500 inline-block" />
-              <span className="text-slate-300 font-medium">Raise:</span>
-              <span className="text-white font-mono font-bold">
-                {isEditing ? liveRaisePct : scenario.gtoSummary.raisePct}%
-              </span>
-            </div>
-
-            {/* Call */}
-            {(isEditing ? Number(liveCallPct) > 0 : scenario.gtoSummary.callPct > 0) && (
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-sm bg-emerald-500 inline-block" />
-                <span className="text-slate-300 font-medium">Call:</span>
-                <span className="text-white font-mono font-bold">
-                  {isEditing ? liveCallPct : scenario.gtoSummary.callPct}%
-                </span>
-              </div>
-            )}
-
-            {/* All-In */}
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      {/* Columna Izquierda: Matriz 13x13 ajustada al alto de la pantalla (cero scroll) */}
+      <div className="lg:col-span-7 bg-[#151b23] border border-[#ece7dd]/10 rounded-xl p-3 space-y-2.5 flex flex-col items-center">
+        {/* Franja superior compacta: Leyenda + Filtros */}
+        <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+          <div className="flex flex-wrap items-center gap-3">
             {(isEditing ? Number(liveAllInPct) > 0 : (scenario.gtoSummary.allInPct ?? 0) > 0) && (
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-sm bg-red-950 border border-red-700 inline-block" />
-                <span className="text-slate-300 font-medium">All-In:</span>
-                <span className="text-white font-mono font-bold">
+              <div className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#881337] border border-red-700 inline-block" />
+                <span className="text-[#ece7dd]/60">AI</span>
+                <span className="text-white font-semibold">
                   {isEditing ? liveAllInPct : scenario.gtoSummary.allInPct ?? 0}%
                 </span>
               </div>
             )}
 
-            {/* Total Jugado */}
-            <div className="flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded-sm bg-slate-950 border border-slate-700 inline-block" />
-              <span className="text-slate-400">Total:</span>
-              <span className="text-emerald-400 font-mono font-bold">
-                {isEditing
-                  ? `${liveTotalPct}% (${Math.round(livePlayedCombos)} combos)`
-                  : `${(100 - scenario.gtoSummary.foldPct).toFixed(1)}% (${scenario.gtoSummary.totalCombosPlayed} combos)`}
+            <div className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" />
+              <span className="text-[#ece7dd]/60">Raise</span>
+              <span className="text-white font-semibold">
+                {isEditing ? liveRaisePct : scenario.gtoSummary.raisePct}%
               </span>
             </div>
+
+            {(isEditing ? Number(liveCallPct) > 0 : scenario.gtoSummary.callPct > 0) && (
+              <div className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
+                <span className="text-[#ece7dd]/60">Call</span>
+                <span className="text-white font-semibold">
+                  {isEditing ? liveCallPct : scenario.gtoSummary.callPct}%
+                </span>
+              </div>
+            )}
+
+            <span className="text-[#d4943a]">
+              {isEditing
+                ? `${liveTotalPct}% (${Math.round(livePlayedCombos)}c)`
+                : `${(100 - scenario.gtoSummary.foldPct).toFixed(1)}% (${scenario.gtoSummary.totalCombosPlayed}c)`}
+            </span>
           </div>
 
-          {/* Filtros de mano */}
           <div className="flex items-center gap-1">
             {(
               [
@@ -680,11 +362,12 @@ export default function RangeMatrix13x13({
             ).map((f) => (
               <button
                 key={f.id}
+                type="button"
                 onClick={() => setFilter(f.id)}
-                className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                className={`px-2 py-0.5 rounded text-[10px] font-sans transition-colors ${
                   filter === f.id
-                    ? "bg-slate-800 text-white font-semibold"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-[#ece7dd]/15 text-[#ece7dd] font-semibold"
+                    : "text-[#ece7dd]/45 hover:text-[#ece7dd]"
                 }`}
               >
                 {f.label}
@@ -693,9 +376,9 @@ export default function RangeMatrix13x13({
           </div>
         </div>
 
-        {/* Matriz 13x13 Interactiva */}
+        {/* Matriz 13x13 cuadrada que cabe completa en una sola pantalla */}
         <div
-          className="grid grid-cols-13 gap-1 select-none"
+          className="grid grid-cols-13 gap-[2px] select-none w-full aspect-square max-w-[min(100%,calc(94vh-190px))]"
           onMouseDown={() => setIsMouseDown(true)}
         >
           {RANKS.map((_, rowIdx) =>
@@ -720,11 +403,11 @@ export default function RangeMatrix13x13({
               const diffRaise = Math.abs(gto.raise - hero.raise);
               const diffCall = Math.abs(gto.call - hero.call);
               const hasDeviation = diffRaise >= 20 || diffCall >= 20;
-              const isPair = rowIdx === colIdx;
 
               const r = source.raise || 0;
               const c = source.call || 0;
               const a = source.allIn || 0;
+              const played = r + c + a;
 
               return (
                 <button
@@ -732,76 +415,38 @@ export default function RangeMatrix13x13({
                   type="button"
                   onClick={() => handleCellClick(hand)}
                   onMouseEnter={() => handleCellMouseEnter(hand)}
-                  className={`relative h-10 sm:h-12 rounded-md overflow-hidden border transition-all flex flex-col justify-between p-1 text-left ${
+                  className={`relative rounded-[3px] overflow-hidden flex items-center justify-center leading-none transition-shadow ${
                     !isVisible ? "opacity-20 grayscale" : "opacity-100"
                   } ${
                     isSelected
-                      ? "ring-2 ring-white border-white z-10 scale-[1.04]"
+                      ? "ring-1 ring-[#ece7dd] z-10"
                       : isEditing
-                      ? "cursor-crosshair hover:ring-1 hover:ring-indigo-400 border-slate-800"
+                      ? "cursor-crosshair hover:ring-1 hover:ring-[#d4943a]"
                       : viewMode === "DIFF" && hasDeviation
-                      ? "border-amber-400/90"
-                      : isPair
-                      ? "border-slate-600/80"
-                      : "border-slate-800/90"
+                      ? "ring-1 ring-[#d4943a]"
+                      : ""
                   }`}
                   style={{
-                    background: `linear-gradient(to right, 
-                      #881337 0%, 
-                      #881337 ${a}%, 
-                      #f43f5e ${a}%, 
-                      #f43f5e ${a + r}%, 
-                      #10b981 ${a + r}%, 
-                      #10b981 ${a + r + c}%, 
-                      #0f172a ${a + r + c}%, 
-                      #0f172a 100%)`,
+                    background: `linear-gradient(to right,
+                      #881337 0%,
+                      #881337 ${a}%,
+                      #e11d48 ${a}%,
+                      #e11d48 ${a + r}%,
+                      #10b981 ${a + r}%,
+                      #10b981 ${a + r + c}%,
+                      #161d27 ${a + r + c}%,
+                      #161d27 100%)`,
                   }}
                 >
-                  <div className="flex items-center justify-between w-full z-10">
-                    <span
-                      className={`text-[10px] sm:text-xs font-bold leading-none ${
-                        r + c + a > 15 ? "text-white" : "text-slate-400"
-                      }`}
-                    >
-                      {hand}
-                    </span>
-                    {viewMode === "DIFF" && hasDeviation && !isEditing && (
-                      <span className="w-2 h-2 rounded-full bg-amber-400" />
-                    )}
-                  </div>
-
-                  {/* Subetiquetas de frecuencia */}
-                  <div className="w-full flex items-center justify-between z-10">
-                    {a > 0 && r > 0 ? (
-                      <span className="text-[8px] font-bold text-white bg-slate-950/90 px-0.5 rounded leading-tight">
-                        AI/R
-                      </span>
-                    ) : a > 0 && c > 0 ? (
-                      <span className="text-[8px] font-bold text-white bg-slate-950/90 px-0.5 rounded leading-tight">
-                        AI/C
-                      </span>
-                    ) : r === 50 && c === 50 ? (
-                      <span className="text-[8px] font-bold text-white bg-slate-950/90 px-0.5 rounded leading-tight">
-                        50/50
-                      </span>
-                    ) : a === 100 ? (
-                      <span className="text-[8px] font-bold text-red-300 bg-slate-950/90 px-0.5 rounded leading-tight">
-                        ALL-IN
-                      </span>
-                    ) : a > 0 && a < 100 ? (
-                      <span className="text-[8px] font-bold text-red-300 bg-slate-950/90 px-0.5 rounded leading-tight">
-                        {a}% AI
-                      </span>
-                    ) : r > 0 && r < 100 ? (
-                      <span className="text-[8px] font-bold text-white bg-slate-950/90 px-0.5 rounded leading-tight">
-                        {r}%
-                      </span>
-                    ) : c > 0 && c < 100 ? (
-                      <span className="text-[8px] font-bold text-emerald-300 bg-slate-950/90 px-0.5 rounded leading-tight">
-                        {c}%
-                      </span>
-                    ) : null}
-                  </div>
+                  <span
+                    className={`text-[10px] sm:text-[11px] font-semibold tracking-tight ${
+                      played > 15
+                        ? "text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.55)]"
+                        : "text-[#6c7686]"
+                    }`}
+                  >
+                    {hand}
+                  </span>
                 </button>
               );
             })
@@ -809,250 +454,326 @@ export default function RangeMatrix13x13({
         </div>
       </div>
 
-      {/* Columna Derecha: Inspector & Ajuste Fino */}
-      <div className="xl:col-span-4 flex flex-col gap-5">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <span className="text-xs text-slate-400 font-semibold block">
-                Inspector de Mano
-              </span>
-              <div className="flex items-center gap-3 mt-1">
-                <span className="text-2xl font-black text-white font-mono">
-                  {selectedHand}
-                </span>
-                <span className="px-2 py-0.5 text-xs font-semibold rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  {getHandCombos(selectedHand)} combos
-                </span>
-              </div>
-            </div>
-            <div className="text-right">
-              <span className="text-xs text-slate-400 block">Posición</span>
-              <span className="text-sm font-bold text-emerald-400">
-                {scenario.heroPos}
-                {scenario.villainPos ? ` vs ${scenario.villainPos}` : " (RFI)"}
-              </span>
-            </div>
-          </div>
+      {/* Columna Derecha: Botonera + Controles + Inspector compacto */}
+      <div className="lg:col-span-5 flex flex-col gap-3">
+        {spotControls}
 
-          {/* Frecuencias Actuales de la Mano Seleccionada */}
-          <div className="space-y-3">
-            <div>
-              <div className="flex justify-between text-xs font-semibold mb-1">
-                <span className="text-slate-300">Frecuencia Actual</span>
-                <span className="text-slate-400 font-mono text-[11px]">
-                  {activeGto.allIn ? `${activeGto.allIn}% AI · ` : ""}
-                  {activeGto.raise}% Raise · {activeGto.call}% Call · {activeGto.fold}% Fold
-                </span>
-              </div>
-
-              {/* Barra segmentada */}
-              <div className="w-full h-5 rounded-lg overflow-hidden flex bg-slate-950 border border-slate-800">
-                {(activeGto.allIn || 0) > 0 && (
-                  <div
-                    style={{ width: `${activeGto.allIn}%` }}
-                    className="bg-red-950 text-[10px] font-bold text-red-200 flex items-center justify-center border-r border-red-800"
-                  >
-                    AI {activeGto.allIn}%
-                  </div>
-                )}
-                {activeGto.raise > 0 && (
-                  <div
-                    style={{ width: `${activeGto.raise}%` }}
-                    className="bg-rose-500 text-[10px] font-bold text-white flex items-center justify-center"
-                  >
-                    {activeGto.raise >= 20 ? `R ${activeGto.raise}%` : ""}
-                  </div>
-                )}
-                {activeGto.call > 0 && (
-                  <div
-                    style={{ width: `${activeGto.call}%` }}
-                    className="bg-emerald-500 text-[10px] font-bold text-slate-950 flex items-center justify-center"
-                  >
-                    {activeGto.call >= 20 ? `C ${activeGto.call}%` : ""}
-                  </div>
-                )}
-                {activeGto.fold > 0 && (
-                  <div
-                    style={{ width: `${activeGto.fold}%` }}
-                    className="bg-slate-950 text-[10px] font-bold text-slate-500 flex items-center justify-center"
-                  >
-                    {activeGto.fold >= 20 ? `F ${activeGto.fold}%` : ""}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Ajuste Manual Completo en Modo Edición */}
-            {isEditing && (
-              <div className="pt-3 border-t border-slate-800 space-y-3">
-                <span className="text-xs font-bold text-slate-300 block">
-                  Ajustar Acciones para {selectedHand}:
-                </span>
-
-                {/* Acciones Puras Directas */}
-                <div className="grid grid-cols-4 gap-1 text-[11px] font-bold">
+        {/* Barra de Modo / Edición */}
+        <div className="bg-[#151b23] border border-[#ece7dd]/10 rounded-xl p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {!isEditing ? (
+              <>
+                <div className="flex items-center gap-1 bg-[#0d1117] p-0.5 rounded-lg border border-[#ece7dd]/10">
                   <button
-                    onClick={() => applyBrushToHand(selectedHand, "RAISE_100")}
-                    className="py-1 rounded bg-rose-600 hover:bg-rose-500 text-white"
+                    type="button"
+                    onClick={() => setViewMode("GTO")}
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                      viewMode === "GTO"
+                        ? "bg-[#222c3a] text-[#ece7dd]"
+                        : "text-[#ece7dd]/50 hover:text-[#ece7dd]"
+                    }`}
                   >
-                    100% R
+                    {isOverridden ? "Custom" : "Rango"}
                   </button>
                   <button
-                    onClick={() => applyBrushToHand(selectedHand, "CALL_100")}
-                    className="py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white"
+                    type="button"
+                    onClick={() => setViewMode("PT4_HERO")}
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                      viewMode === "PT4_HERO"
+                        ? "bg-[#222c3a] text-[#ece7dd]"
+                        : "text-[#ece7dd]/50 hover:text-[#ece7dd]"
+                    }`}
                   >
-                    100% C
+                    PT4
                   </button>
                   <button
-                    onClick={() => applyBrushToHand(selectedHand, "ALLIN_100")}
-                    className="py-1 rounded bg-red-950 hover:bg-red-900 text-red-200 border border-red-700"
+                    type="button"
+                    onClick={() => setViewMode("DIFF")}
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                      viewMode === "DIFF"
+                        ? "bg-[#d4943a] text-[#0d1117] font-semibold"
+                        : "text-[#ece7dd]/50 hover:text-[#ece7dd]"
+                    }`}
                   >
-                    100% AI
-                  </button>
-                  <button
-                    onClick={() => applyBrushToHand(selectedHand, "FOLD_100")}
-                    className="py-1 rounded bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-700"
-                  >
-                    0% Fold
+                    Leaks
                   </button>
                 </div>
 
-                {/* Combinaciones Mixtas Más Usadas */}
-                <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block pt-1">
-                  Combinaciones Mixtas (50% / 50%):
-                </span>
-                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="flex items-center gap-2">
+                  {saveSuccess && (
+                    <span className="text-[11px] text-[#6fd3d3] font-medium flex items-center gap-1">
+                      <Check className="w-3 h-3" /> Guardado
+                    </span>
+                  )}
                   <button
-                    onClick={() => applyBrushToHand(selectedHand, "ALLIN_50_RAISE_50")}
-                    className="py-1 px-2 rounded bg-slate-800 hover:bg-slate-700 text-red-300 font-bold border border-red-800/80 text-left"
+                    type="button"
+                    onClick={handleStartEditing}
+                    className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#0d1117] hover:border-[#d4943a]/70 text-[#ece7dd]/85 border border-[#ece7dd]/15 transition-colors flex items-center gap-1.5"
                   >
-                    🍷 50% All-In / 50% Raise
-                  </button>
-                  <button
-                    onClick={() => applyBrushToHand(selectedHand, "RAISE_50_CALL_50")}
-                    className="py-1 px-2 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 font-bold border border-indigo-500/50 text-left"
-                  >
-                    🔴 50% Raise / 50% Call
-                  </button>
-                  <button
-                    onClick={() => applyBrushToHand(selectedHand, "ALLIN_50_CALL_50")}
-                    className="py-1 px-2 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold border border-amber-600/50 text-left"
-                  >
-                    🍷 50% All-In / 50% Call
-                  </button>
-                  <button
-                    onClick={() => applyBrushToHand(selectedHand, "ALLIN_50_FOLD_50")}
-                    className="py-1 px-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold border border-slate-700 text-left"
-                  >
-                    🍷 50% All-In / 50% Fold
-                  </button>
-                  <button
-                    onClick={() => applyBrushToHand(selectedHand, "RAISE_50_FOLD_50")}
-                    className="py-1 px-2 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 font-bold border border-slate-700 text-left"
-                  >
-                    🔴 50% Raise / 50% Fold
-                  </button>
-                  <button
-                    onClick={() => applyBrushToHand(selectedHand, "CALL_50_FOLD_50")}
-                    className="py-1 px-2 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold border border-slate-700 text-left"
-                  >
-                    🟢 50% Call / 50% Fold
+                    <Edit3 className="w-3 h-3 text-[#d4943a]" />
+                    <span>Editar</span>
                   </button>
                 </div>
-
-                {/* Sliders / Inputs Libres para porcentajes exactos */}
-                <div className="pt-2 border-t border-slate-800 space-y-2 bg-slate-950 p-2.5 rounded-lg border">
-                  <span className="text-[11px] font-bold text-slate-300 block">
-                    Porcentajes Libres para {selectedHand}:
+              </>
+            ) : (
+              <div className="w-full space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[#d4943a]">
+                    Modo Editor · Clic o arrastrá
                   </span>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="text-[10px] text-red-400 block mb-0.5 font-bold">
-                        All-In (%)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={activeGto.allIn || 0}
-                        onChange={(e) =>
-                          setExactHandFrequencies(
-                            selectedHand,
-                            Number(e.target.value) || 0,
-                            activeGto.raise,
-                            activeGto.call
-                          )
-                        }
-                        className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] text-rose-400 block mb-0.5 font-bold">
-                        Raise (%)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={activeGto.raise || 0}
-                        onChange={(e) =>
-                          setExactHandFrequencies(
-                            selectedHand,
-                            activeGto.allIn || 0,
-                            Number(e.target.value) || 0,
-                            activeGto.call
-                          )
-                        }
-                        className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] text-emerald-400 block mb-0.5 font-bold">
-                        Call (%)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={activeGto.call || 0}
-                        onChange={(e) =>
-                          setExactHandFrequencies(
-                            selectedHand,
-                            activeGto.allIn || 0,
-                            activeGto.raise,
-                            Number(e.target.value) || 0
-                          )
-                        }
-                        className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white font-mono"
-                      />
-                    </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleClearAll}
+                      className="p-1 rounded text-[#ece7dd]/50 hover:text-rose-400 border border-[#ece7dd]/10"
+                      title="Vaciar tabla"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                    {isOverridden && onResetOverride && (
+                      <button
+                        type="button"
+                        onClick={handleResetDefault}
+                        className="p-1 rounded text-[#ece7dd]/50 hover:text-white border border-[#ece7dd]/10"
+                        title="Restablecer original"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCancelEditing}
+                      className="px-2 py-1 rounded text-[11px] text-[#ece7dd]/65 hover:text-white bg-[#0d1117] border border-[#ece7dd]/12"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveEditing}
+                      className="px-2.5 py-1 rounded text-[11px] font-semibold text-white bg-[#2e8b8b] hover:bg-[#359c9c] flex items-center gap-1"
+                    >
+                      <Save className="w-3 h-3" /> Guardar
+                    </button>
                   </div>
                 </div>
+
+                {/* Pinceles compactos */}
+                <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-[#ece7dd]/8">
+                  {(
+                    [
+                      "RAISE_100",
+                      "CALL_100",
+                      "ALLIN_100",
+                      "RAISE_50_CALL_50",
+                      "RAISE_50_FOLD_50",
+                      "CALL_50_FOLD_50",
+                      "ALLIN_50_RAISE_50",
+                      "FOLD_100",
+                    ] as Exclude<BrushPreset, "CUSTOM">[]
+                  ).map((preset) => {
+                    const cfg = PRESET_DEFINITIONS[preset];
+                    const isSelected = activeBrush === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setActiveBrush(preset)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-colors ${
+                          isSelected
+                            ? "bg-[#222c3a] text-white border-[#d4943a]"
+                            : "bg-[#0d1117] text-[#ece7dd]/65 border-[#ece7dd]/10 hover:text-white"
+                        }`}
+                      >
+                        {cfg.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setActiveBrush("CUSTOM")}
+                    className={`px-2 py-0.5 rounded text-[10px] font-medium border flex items-center gap-1 ${
+                      activeBrush === "CUSTOM"
+                        ? "bg-[#222c3a] text-white border-[#d4943a]"
+                        : "bg-[#0d1117] text-[#ece7dd]/65 border-[#ece7dd]/10 hover:text-white"
+                    }`}
+                  >
+                    <Sliders className="w-2.5 h-2.5" /> %
+                  </button>
+                </div>
+
+                {activeBrush === "CUSTOM" && (
+                  <div className="bg-[#0d1117] p-2 rounded border border-[#ece7dd]/10 flex flex-wrap items-center gap-2.5 text-[11px]">
+                    <label className="flex items-center gap-1 text-rose-300">
+                      AI
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={customAllIn}
+                        onChange={(e) =>
+                          setCustomAllIn(Math.max(0, Math.min(100, Number(e.target.value))))
+                        }
+                        className="w-11 bg-[#151b23] border border-[#ece7dd]/15 rounded px-1 py-0.5 text-white font-mono"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-rose-400">
+                      R
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={customRaise}
+                        onChange={(e) =>
+                          setCustomRaise(Math.max(0, Math.min(100, Number(e.target.value))))
+                        }
+                        className="w-11 bg-[#151b23] border border-[#ece7dd]/15 rounded px-1 py-0.5 text-white font-mono"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-emerald-400">
+                      C
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={customCall}
+                        onChange={(e) =>
+                          setCustomCall(Math.max(0, Math.min(100, Number(e.target.value))))
+                        }
+                        className="w-11 bg-[#151b23] border border-[#ece7dd]/15 rounded px-1 py-0.5 text-white font-mono"
+                      />
+                    </label>
+                    <span className="text-[#ece7dd]/45 font-mono">
+                      F {Math.max(0, 100 - customAllIn - customRaise - customCall)}%
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>
-        </div>
 
-        {/* Guía Rápida */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
-          <div className="flex items-center gap-2 text-white font-semibold text-sm">
-            <Info className="w-4 h-4 text-amber-400" />
-            <span>Opciones de Edición Disponibles</span>
+          {/* Inspector compacto de la mano seleccionada */}
+          <div className="pt-2.5 border-t border-[#ece7dd]/8 space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-lg font-bold text-[#ece7dd] font-mono">
+                  {selectedHand}
+                </span>
+                <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[#0d1117] text-[#ece7dd]/60 border border-[#ece7dd]/10">
+                  {getHandCombos(selectedHand)} combos
+                </span>
+              </div>
+              <span className="font-mono text-[11px] text-[#ece7dd]/65">
+                {activeGto.allIn ? `AI ${activeGto.allIn}% · ` : ""}
+                R {activeGto.raise}% · C {activeGto.call}% · F {activeGto.fold}%
+              </span>
+            </div>
+
+            <div className="w-full h-3.5 rounded overflow-hidden flex bg-[#0d1117] border border-[#ece7dd]/10">
+              {(activeGto.allIn || 0) > 0 && (
+                <div
+                  style={{ width: `${activeGto.allIn}%` }}
+                  className="bg-[#881337]"
+                />
+              )}
+              {activeGto.raise > 0 && (
+                <div
+                  style={{ width: `${activeGto.raise}%` }}
+                  className="bg-rose-500"
+                />
+              )}
+              {activeGto.call > 0 && (
+                <div
+                  style={{ width: `${activeGto.call}%` }}
+                  className="bg-emerald-500"
+                />
+              )}
+              {activeGto.fold > 0 && (
+                <div
+                  style={{ width: `${activeGto.fold}%` }}
+                  className="bg-[#161d27]"
+                />
+              )}
+            </div>
+
+            {/* Ajuste fino por mano solo en modo edición */}
+            {isEditing && (
+              <div className="pt-2 border-t border-[#ece7dd]/8 grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[10px] text-rose-300 block mb-0.5 font-mono">
+                    All-In %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={activeGto.allIn || 0}
+                    onChange={(e) =>
+                      setExactHandFrequencies(
+                        selectedHand,
+                        Number(e.target.value) || 0,
+                        activeGto.raise,
+                        activeGto.call
+                      )
+                    }
+                    className="w-full bg-[#0d1117] border border-[#ece7dd]/15 rounded px-2 py-1 text-xs text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-rose-400 block mb-0.5 font-mono">
+                    Raise %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={activeGto.raise || 0}
+                    onChange={(e) =>
+                      setExactHandFrequencies(
+                        selectedHand,
+                        activeGto.allIn || 0,
+                        Number(e.target.value) || 0,
+                        activeGto.call
+                      )
+                    }
+                    className="w-full bg-[#0d1117] border border-[#ece7dd]/15 rounded px-2 py-1 text-xs text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-emerald-400 block mb-0.5 font-mono">
+                    Call %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={activeGto.call || 0}
+                    onChange={(e) =>
+                      setExactHandFrequencies(
+                        selectedHand,
+                        activeGto.allIn || 0,
+                        activeGto.raise,
+                        Number(e.target.value) || 0
+                      )
+                    }
+                    className="w-full bg-[#0d1117] border border-[#ece7dd]/15 rounded px-2 py-1 text-xs text-white font-mono"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Notas del spot (solo 1 línea limpia si hay y no está editando) */}
+            {!isEditing && scenario.coachNotes?.[0] && (
+              <p className="text-[11px] leading-relaxed text-[#ece7dd]/55 pt-1">
+                {scenario.coachNotes[0]}
+              </p>
+            )}
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            Ahora tienes cubiertas <strong>todas las opciones posibles</strong>:
-            All-In puro, Raise puro, Call puro, cualquier combinación mixta
-            (All-In + Raise, Raise + Call, etc.) y un modo de{" "}
-            <strong>porcentajes libres</strong> para ajustar cualquier mano al
-            milímetro.
-          </p>
         </div>
       </div>
     </div>

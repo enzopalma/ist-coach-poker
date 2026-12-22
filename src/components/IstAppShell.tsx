@@ -927,56 +927,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
         }
 
         return (
-          <div className="space-y-4">
-            <div className="bg-[#151b23] border border-[#ece7dd]/10 rounded-xl p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-mono text-[#ece7dd]/55">
-                    Visor Preflop · 6-Max 100bb · {ALL_SPOTS.length} spots
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleOpenFloatingRanges}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-[#d4943a]/60 bg-[#d4943a]/15 px-2.5 py-1 text-[11px] font-semibold text-[#ecc488] hover:bg-[#d4943a]/25 hover:text-white transition-colors"
-                    title="Abre una ventana compacta del tamaño exacto de la tabla para usar en sesión"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5 text-[#d4943a]" />
-                    <span>Ventana flotante (Sesión)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsImportOpen(true)}
-                    className="text-[11px] text-[#ece7dd]/75 hover:text-[#ece7dd] border border-[#ece7dd]/15 hover:border-[#d4943a]/60 rounded-md px-2.5 py-1 transition-colors"
-                  >
-                    Importar rango
-                  </button>
-                </div>
-              </div>
-
-              <QuickSpotBar
-                spots={spots}
-                activeId={activeScenario.id}
-                importedIds={new Set(Object.keys(overrides))}
-                onSelect={setSelectedScenarioId}
-              />
-
-              <div className="flex flex-wrap items-baseline gap-3 mt-4 pt-3 border-t border-[#ece7dd]/10">
-                <h2 className="text-lg font-semibold text-[#ece7dd]">
-                  {activeScenario.title}
-                </h2>
-                <span className="text-xs font-mono text-[#d4943a]">
-                  {activeScenario.sizing}
-                </span>
-                <span className="text-[11px] font-mono text-[#ece7dd]/45 ml-auto">
-                  {overrides[activeScenario.id]
-                    ? "Rango personalizado"
-                    : "Referencia 6-Max 100bb"}
-                </span>
-              </div>
-            </div>
-
+          <>
             <RangeMatrix13x13
               scenario={activeScenario}
               onSaveOverride={(ov) =>
@@ -988,6 +939,46 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
                 saveOverrides(next);
               }}
               isOverridden={!!overrides[activeScenario.id]}
+              spotControls={
+                <div className="bg-[#151b23] border border-[#ece7dd]/10 rounded-xl p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-[#ece7dd] truncate">
+                        {activeScenario.title}
+                      </h2>
+                      <span className="text-[11px] font-mono text-[#d4943a]">
+                        {activeScenario.sizing}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleOpenFloatingRanges}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#d4943a]/60 bg-[#d4943a]/15 px-2.5 py-1 text-[11px] font-semibold text-[#ecc488] hover:bg-[#d4943a]/25 hover:text-white transition-colors"
+                        title="Abre una ventana compacta del tamaño exacto de la tabla para usar en sesión"
+                      >
+                        <ExternalLink className="h-3 w-3 text-[#d4943a]" />
+                        <span>Ventana flotante</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsImportOpen(true)}
+                        className="text-[11px] text-[#ece7dd]/70 hover:text-[#ece7dd] border border-[#ece7dd]/14 hover:border-[#d4943a]/60 rounded-md px-2 py-1 transition-colors"
+                      >
+                        Importar
+                      </button>
+                    </div>
+                  </div>
+
+                  <QuickSpotBar
+                    spots={spots}
+                    activeId={activeScenario.id}
+                    importedIds={new Set(Object.keys(overrides))}
+                    onSelect={setSelectedScenarioId}
+                    compact
+                  />
+                </div>
+              }
             />
 
             <RangeImportModal
@@ -1004,7 +995,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
                 saveOverrides(next);
               }}
             />
-          </div>
+          </>
         );
 
       case "study":
