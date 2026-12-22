@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   ALL_SPOTS,
   CATEGORY_META,
@@ -21,9 +20,15 @@ import {
 import QuickSpotBar from "@/components/QuickSpotBar";
 import RangeImportModal from "@/components/RangeImportModal";
 import IstLogo from "@/components/scene/IstLogo";
-import { Edit3, Home, RotateCcw, Save, Upload } from "lucide-react";
+import { Edit3, RotateCcw, Save, Upload } from "lucide-react";
 
-type MiniBrush = "RAISE_100" | "CALL_100" | "ALLIN_100" | "RAISE_50_CALL_50" | "RAISE_50_FOLD_50" | "FOLD_100";
+type MiniBrush =
+  | "RAISE_100"
+  | "CALL_100"
+  | "ALLIN_100"
+  | "RAISE_50_CALL_50"
+  | "RAISE_50_FOLD_50"
+  | "FOLD_100";
 
 const MINI_BRUSHES: { id: MiniBrush; label: string; dot: string; freqs: HandFrequencies }[] = [
   { id: "RAISE_100", label: "Raise", dot: "bg-rose-500", freqs: { raise: 100, call: 0, allIn: 0, fold: 0 } },
@@ -46,7 +51,7 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
     return "BTN_RFI";
   });
   const [overrides, setOverrides] = useState<Record<string, RangeOverride>>({});
-  const [hoveredHand, setHoveredHand] = useState<string>("AKs");
+  const [hoveredHand, setHoveredHand] = useState<string | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
 
   // Compact inline paint editor
@@ -55,7 +60,6 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
   const [localFreqs, setLocalFreqs] = useState<Frequencies>({});
   const [isMouseDown, setIsMouseDown] = useState(false);
 
-  // Load overrides & last spot + sync across windows via storage event
   useEffect(() => {
     try {
       const saved = localStorage.getItem(OVERRIDES_KEY);
@@ -137,14 +141,10 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
   }
 
   const displayedFreqs = isEditing ? localFreqs : activeSpot.frequencies;
-  const activeHandFreq = displayedFreqs[hoveredHand] || {
-    raise: 0,
-    call: 0,
-    allIn: 0,
-    fold: 100,
-  };
+  const hoveredFreq = hoveredHand
+    ? displayedFreqs[hoveredHand] || { raise: 0, call: 0, allIn: 0, fold: 100 }
+    : null;
 
-  // Live summary when editing, static summary otherwise
   const summary = useMemo(() => {
     if (!isEditing) return activeSpot.gtoSummary;
     let rC = 0,
@@ -174,35 +174,25 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-[#0d1117] text-[#ece7dd] flex flex-col select-none">
-      {/* Slim Architectural Top Bar */}
-      <header className="shrink-0 border-b border-[#ece7dd]/10 bg-[#151b23] px-3 py-2 flex items-center justify-between gap-2">
+      {/* Ultra-slim Top Bar */}
+      <header className="shrink-0 border-b border-[#ece7dd]/8 bg-[#131820] px-2.5 py-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <IstLogo size={24} />
-          <div className="min-w-0 leading-tight">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-[#ece7dd] truncate">
-                {activeSpot.title}
-              </span>
-              {isOverridden && (
-                <span className="rounded bg-[#2e8b8b]/20 border border-[#2e8b8b]/45 px-1 py-0.2 font-mono text-[9px] text-[#7adada] shrink-0">
-                  Custom
-                </span>
-              )}
-            </div>
-            <span className="block font-mono text-[10px] text-[#d4943a] truncate">
-              {activeSpot.sizing}
-            </span>
-          </div>
+          <IstLogo size={20} />
+          <span className="text-xs font-semibold text-[#ece7dd] truncate">
+            {activeSpot.title}
+          </span>
+          <span className="font-mono text-[10px] text-[#d4943a]/90 shrink-0 hidden sm:inline">
+            {activeSpot.sizing}
+          </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {!isEditing ? (
             <>
               <button
                 type="button"
                 onClick={() => setIsEditing(true)}
-                className="inline-flex items-center gap-1 rounded border border-[#ece7dd]/14 bg-[#0d1117] px-2 py-1 text-[10px] font-medium text-[#ece7dd]/75 hover:border-[#d4943a]/60 hover:text-[#ece7dd] transition-colors"
-                title="Pintar / editar celdas"
+                className="inline-flex items-center gap-1 rounded border border-[#ece7dd]/12 bg-[#0d1117] px-2 py-0.5 text-[10px] text-[#ece7dd]/70 hover:border-[#d4943a]/60 hover:text-[#ece7dd] transition-colors"
               >
                 <Edit3 className="h-3 w-3 text-[#d4943a]" />
                 <span>Editar</span>
@@ -210,18 +200,11 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
               <button
                 type="button"
                 onClick={() => setIsImportOpen(true)}
-                className="inline-flex items-center gap-1 rounded border border-[#ece7dd]/14 bg-[#0d1117] px-2 py-1 text-[10px] font-medium text-[#ece7dd]/75 hover:border-[#d4943a]/60 hover:text-[#ece7dd] transition-colors"
-                title="Importar rango en texto"
+                className="inline-flex items-center justify-center rounded border border-[#ece7dd]/12 bg-[#0d1117] p-1 text-[#ece7dd]/60 hover:border-[#d4943a]/60 hover:text-[#ece7dd] transition-colors"
+                title="Importar rango"
               >
                 <Upload className="h-3 w-3" />
               </button>
-              <Link
-                href="/"
-                className="inline-flex items-center justify-center rounded border border-[#ece7dd]/14 bg-[#0d1117] p-1 text-[#ece7dd]/55 hover:border-[#d4943a]/60 hover:text-[#ece7dd] transition-colors"
-                title="Abrir pantalla principal IST"
-              >
-                <Home className="h-3.5 w-3.5" />
-              </Link>
             </>
           ) : (
             <>
@@ -234,7 +217,7 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
                     persistOverrides(next);
                     setIsEditing(false);
                   }}
-                  className="inline-flex items-center gap-1 rounded border border-[#ece7dd]/14 bg-[#0d1117] px-2 py-1 text-[10px] text-[#ece7dd]/70 hover:text-white"
+                  className="inline-flex items-center justify-center rounded border border-[#ece7dd]/12 bg-[#0d1117] p-1 text-[#ece7dd]/65 hover:text-white"
                   title="Restablecer original"
                 >
                   <RotateCcw className="h-3 w-3" />
@@ -246,14 +229,14 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
                   setLocalFreqs({ ...activeSpot.frequencies });
                   setIsEditing(false);
                 }}
-                className="rounded border border-[#ece7dd]/14 bg-[#0d1117] px-2 py-1 text-[10px] text-[#ece7dd]/70 hover:text-white"
+                className="rounded border border-[#ece7dd]/12 bg-[#0d1117] px-2 py-0.5 text-[10px] text-[#ece7dd]/70 hover:text-white"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleSaveEdit}
-                className="inline-flex items-center gap-1 rounded bg-[#2e8b8b] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#359c9c]"
+                className="inline-flex items-center gap-1 rounded bg-[#2e8b8b] px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-[#359c9c]"
               >
                 <Save className="h-3 w-3" />
                 <span>Guardar</span>
@@ -263,8 +246,8 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
         </div>
       </header>
 
-      {/* Ultra-Fast Botonera */}
-      <section className="shrink-0 border-b border-[#ece7dd]/10 bg-[#121720] px-3 py-2">
+      {/* Clean Compact Botonera */}
+      <section className="shrink-0 border-b border-[#ece7dd]/8 bg-[#10151d] px-2.5 py-1.5">
         <QuickSpotBar
           spots={spots}
           activeId={activeSpot.id}
@@ -273,9 +256,8 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
           compact
         />
 
-        {/* Compact Brush Strip when editing */}
         {isEditing && (
-          <div className="mt-2 pt-2 border-t border-[#ece7dd]/10 flex flex-wrap items-center gap-1">
+          <div className="mt-1.5 pt-1.5 border-t border-[#ece7dd]/8 flex flex-wrap items-center gap-1">
             {MINI_BRUSHES.map((b) => (
               <button
                 key={b.id}
@@ -295,40 +277,68 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
         )}
       </section>
 
-      {/* Compact Action Frequency Bar */}
-      <div className="shrink-0 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono border-b border-[#ece7dd]/8 bg-[#0d1117]">
-        <div className="flex items-center gap-3">
+      {/* Single Quiet Summary & Hover Readout Strip (zero footer needed) */}
+      <div className="shrink-0 px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] font-mono bg-[#0d1117]">
+        <div className="flex items-center gap-2.5">
           {(summary.allInPct ?? 0) > 0 && (
             <span className="flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#881337] border border-rose-700 inline-block" />
-              <span className="text-[#ece7dd]/65">All-In</span>
-              <strong className="text-white">{summary.allInPct}%</strong>
+              <span className="h-2 w-2 rounded-sm bg-[#881337] inline-block" />
+              <span className="text-[#ece7dd]/55">AI</span>
+              <strong className="text-[#ece7dd]">{summary.allInPct}%</strong>
             </span>
           )}
           {summary.raisePct > 0 && (
             <span className="flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm bg-rose-500 inline-block" />
-              <span className="text-[#ece7dd]/65">{meta.raiseActionName}</span>
-              <strong className="text-white">{summary.raisePct}%</strong>
+              <span className="h-2 w-2 rounded-sm bg-rose-500 inline-block" />
+              <span className="text-[#ece7dd]/55">{meta.raiseActionName}</span>
+              <strong className="text-[#ece7dd]">{summary.raisePct}%</strong>
             </span>
           )}
           {summary.callPct > 0 && (
             <span className="flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500 inline-block" />
-              <span className="text-[#ece7dd]/65">Call</span>
-              <strong className="text-white">{summary.callPct}%</strong>
+              <span className="h-2 w-2 rounded-sm bg-emerald-500 inline-block" />
+              <span className="text-[#ece7dd]/55">Call</span>
+              <strong className="text-[#ece7dd]">{summary.callPct}%</strong>
             </span>
           )}
         </div>
-        <span className="text-[#d4943a] text-[10px]">
-          {(100 - summary.foldPct).toFixed(1)}% ({summary.totalCombosPlayed}c)
-        </span>
+
+        {/* Inline hover detail without taking extra vertical space */}
+        <div className="flex items-center gap-2 text-[10px] text-[#ece7dd]/60">
+          {hoveredHand && hoveredFreq ? (
+            <>
+              <span className="font-bold text-[#ece7dd]">{hoveredHand}</span>
+              {(hoveredFreq.allIn || 0) > 0 && (
+                <span className="text-rose-300">AI {hoveredFreq.allIn}%</span>
+              )}
+              {hoveredFreq.raise > 0 && (
+                <span className="text-rose-400">R {hoveredFreq.raise}%</span>
+              )}
+              {hoveredFreq.call > 0 && (
+                <span className="text-emerald-400">C {hoveredFreq.call}%</span>
+              )}
+              {hoveredFreq.fold > 0 && hoveredFreq.fold < 100 && (
+                <span className="text-[#ece7dd]/40">F {hoveredFreq.fold}%</span>
+              )}
+              {hoveredFreq.fold === 100 && (
+                <span className="text-[#ece7dd]/40">Fold</span>
+              )}
+            </>
+          ) : (
+            <span className="text-[#d4943a]/85">
+              {(100 - summary.foldPct).toFixed(1)}%
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Main 13x13 Square Matrix — fills available compact window height cleanly */}
-      <main className="flex-1 min-h-0 flex items-center justify-center p-2">
+      {/* Main 13x13 Matrix — Maximum Clarity & Screen Share */}
+      <main
+        className="flex-1 min-h-0 flex items-center justify-center px-2 pb-2 pt-0.5"
+        onMouseLeave={() => setHoveredHand(null)}
+      >
         <div
-          className="grid grid-cols-13 gap-[2px] w-full h-full max-w-[min(100%,calc(100vh-225px))] aspect-square"
+          className="grid grid-cols-13 gap-[2px] w-full h-full max-w-[min(100%,calc(100vh-158px))] aspect-square"
           onMouseDown={() => setIsMouseDown(true)}
         >
           {RANKS.map((_, rowIdx) =>
@@ -344,8 +354,7 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
               const r = f.raise || 0;
               const c = f.call || 0;
               const played = a + r + c;
-              const isSelected = hoveredHand === hand;
-              const isPair = rowIdx === colIdx;
+              const isHovered = hoveredHand === hand;
 
               return (
                 <button
@@ -359,14 +368,12 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
                     setHoveredHand(hand);
                     if (isEditing && isMouseDown) applyBrush(hand);
                   }}
-                  className={`relative rounded-[3px] border flex items-center justify-center leading-none transition-transform ${
-                    isSelected
-                      ? "border-white ring-1 ring-white z-10 scale-[1.06]"
+                  className={`relative rounded-[3px] flex items-center justify-center leading-none transition-shadow ${
+                    isHovered
+                      ? "ring-1 ring-[#ece7dd] z-10"
                       : isEditing
-                      ? "cursor-crosshair border-slate-800 hover:border-[#d4943a]"
-                      : isPair
-                      ? "border-slate-600/80"
-                      : "border-slate-800/80"
+                      ? "cursor-crosshair"
+                      : ""
                   }`}
                   style={{
                     background: `linear-gradient(to right,
@@ -376,13 +383,15 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
                       #e11d48 ${a + r}%,
                       #10b981 ${a + r}%,
                       #10b981 ${a + r + c}%,
-                      #111827 ${a + r + c}%,
-                      #111827 100%)`,
+                      #161d27 ${a + r + c}%,
+                      #161d27 100%)`,
                   }}
                 >
                   <span
-                    className={`text-[9px] sm:text-[10px] font-bold tracking-tight ${
-                      played > 15 ? "text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.65)]" : "text-slate-500"
+                    className={`text-[11px] sm:text-xs font-semibold tracking-tight ${
+                      played > 15
+                        ? "text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.55)]"
+                        : "text-[#6c7686]"
                     }`}
                   >
                     {hand}
@@ -393,29 +402,6 @@ export default function CompactRangeVisor({ initialSpotId }: CompactRangeVisorPr
           )}
         </div>
       </main>
-
-      {/* Bottom 1-line Hand Readout + Hotkeys */}
-      <footer className="shrink-0 border-t border-[#ece7dd]/10 bg-[#151b23] px-3 py-1.5 flex items-center justify-between gap-2 font-mono text-[10px]">
-        <div className="flex items-center gap-2.5 min-w-0 truncate">
-          <span className="font-bold text-[#ece7dd] text-xs">{hoveredHand}</span>
-          {(activeHandFreq.allIn || 0) > 0 && (
-            <span className="text-rose-300">AI {activeHandFreq.allIn}%</span>
-          )}
-          {activeHandFreq.raise > 0 && (
-            <span className="text-rose-400">R {activeHandFreq.raise}%</span>
-          )}
-          {activeHandFreq.call > 0 && (
-            <span className="text-emerald-400">C {activeHandFreq.call}%</span>
-          )}
-          <span className="text-[#ece7dd]/45">F {activeHandFreq.fold}%</span>
-          <span className="text-[#ece7dd]/35 hidden sm:inline">
-            · {getHandCombos(hoveredHand)}c
-          </span>
-        </div>
-        <span className="text-[#ece7dd]/35 shrink-0 hidden sm:inline">
-          Q-Y Acción · 1-6 Hero · A-H Vs
-        </span>
-      </footer>
 
       <RangeImportModal
         isOpen={isImportOpen}

@@ -394,7 +394,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
     const popup = window.open(
       url,
       "IST_RANGES_POPUP",
-      "width=580,height=740,menubar=no,toolbar=no,location=no,status=no,resizable=yes"
+      "width=620,height=740,menubar=no,toolbar=no,location=no,status=no,resizable=yes"
     );
     if (popup) {
       popup.focus();
