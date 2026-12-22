@@ -12,6 +12,7 @@ import {
 import { Database, LogOut } from "lucide-react";
 import { logoutAction } from "@/app/login/actions";
 import IstanbulBackdrop from "./IstanbulBackdrop";
+import IstLogo from "./IstLogo";
 import StationNode, { StationLiveSummary } from "./StationNode";
 import StationOverlay from "./StationOverlay";
 import {
@@ -123,38 +124,7 @@ export default function SceneCanvas({
       >
         {/* Left: IST Architectural Monogram */}
         <div className="pointer-events-auto flex items-center gap-3.5">
-          <svg
-            width="32"
-            height="32"
-            viewBox="0 0 36 36"
-            aria-label="IST Monogram"
-            className="shrink-0"
-          >
-            <rect
-              x="1"
-              y="1"
-              width="34"
-              height="34"
-              rx="6"
-              fill="#151b23"
-              stroke="#d4943a"
-              strokeOpacity="0.45"
-              strokeWidth="1"
-            />
-            {/* Minimal crescent & architectural bridge arch */}
-            <path
-              d="M 18 7 A 9 9 0 1 0 25 22 A 7 7 0 1 1 18 7 Z"
-              fill="#ece7dd"
-              fillOpacity="0.85"
-            />
-            <path
-              d="M 7 26 Q 18 19, 29 26"
-              fill="none"
-              stroke="#d4943a"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
+          <IstLogo size={34} />
 
           <div>
             <div className="flex items-center gap-2.5">
@@ -167,7 +137,7 @@ export default function SceneCanvas({
               </span>
             </div>
             <p className="hidden sm:block font-mono text-[10px] tracking-[0.08em] text-[#ece7dd]/42">
-              ESTACIÓN ESPACIAL DE PÓKER · BÓSFORO
+              ESTACIÓN DE PÓKER · BÓSFORO
             </p>
           </div>
         </div>

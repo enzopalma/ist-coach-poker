@@ -577,7 +577,7 @@ export default function IstanbulBackdrop({
       </div>
 
       <div className="absolute bottom-4 right-5 hidden sm:flex items-center gap-3 text-[10px] font-mono tracking-[0.12em] text-[#ece7dd]/35 uppercase">
-        <span>Bosphorus Spatial Desk</span>
+        <span>Bosphorus Poker Desk</span>
         <span className="text-[#d4943a]/50">/</span>
         <span>Enzo Palma</span>
       </div>

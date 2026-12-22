@@ -276,7 +276,13 @@ export default function RangeMatrix13x13({
       ? `Open Raise (${scenario.sizing})`
       : scenario.category === "VS_OPEN"
       ? `3-Bet (${scenario.sizing.replace("3-Bet a ", "")})`
-      : `4-Bet (23.5 bb)`;
+      : scenario.category === "VS_3BET"
+      ? `4-Bet (${scenario.sizing})`
+      : scenario.category === "VS_4BET"
+      ? `5-Bet / All-In (${scenario.sizing})`
+      : scenario.category === "SQUEEZE"
+      ? `Squeeze (${scenario.sizing.replace("Squeeze a ", "")})`
+      : `Iso-Raise (${scenario.sizing.replace("Iso-Raise a ", "")})`;
 
   function matchesFilter(
     hand: string,
@@ -640,12 +646,12 @@ export default function RangeMatrix13x13({
             )}
 
             {/* All-In */}
-            {(isEditing ? Number(liveAllInPct) > 0 : (scenario.gtoSummary as any).allInPct > 0) && (
+            {(isEditing ? Number(liveAllInPct) > 0 : (scenario.gtoSummary.allInPct ?? 0) > 0) && (
               <div className="flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded-sm bg-red-950 border border-red-700 inline-block" />
                 <span className="text-slate-300 font-medium">All-In:</span>
                 <span className="text-white font-mono font-bold">
-                  {isEditing ? liveAllInPct : (scenario.gtoSummary as any).allInPct || 0}%
+                  {isEditing ? liveAllInPct : scenario.gtoSummary.allInPct ?? 0}%
                 </span>
               </div>
             )}

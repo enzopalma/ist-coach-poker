@@ -46,7 +46,7 @@ import {
 import SceneCanvas from "@/components/scene/SceneCanvas";
 import { StationId } from "@/components/scene/sceneConfig";
 import { StationLiveSummary } from "@/components/scene/StationNode";
-import { Sparkles } from "lucide-react";
+import { ExternalLink, Sparkles } from "lucide-react";
 
 const DEFAULT_SUBVIEWS: Record<StationId, string> = {
   session: "session",
@@ -373,6 +373,33 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
       /* ignorar */
     }
   }, [selectedScenarioId]);
+
+  // Sincronizar cambios de rangos editados desde la ventana flotante (/rangos)
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key === OVERRIDES_KEY) {
+        try {
+          setOverrides(e.newValue ? JSON.parse(e.newValue) : {});
+        } catch {
+          /* ignorar */
+        }
+      }
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  function handleOpenFloatingRanges() {
+    const url = `/rangos?spot=${encodeURIComponent(activeScenario.id)}`;
+    const popup = window.open(
+      url,
+      "IST_RANGES_POPUP",
+      "width=580,height=740,menubar=no,toolbar=no,location=no,status=no,resizable=yes"
+    );
+    if (popup) {
+      popup.focus();
+    }
+  }
 
   // Persistir sesión en vivo cuando cambia
   useEffect(() => {
@@ -757,7 +784,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
         metricValue: `${dbSummary.bb100 >= 0 ? "+" : ""}${dbSummary.bb100.toFixed(1)} bb/100`,
       },
       preflop: {
-        badge: overrideCount > 0 ? `${overrideCount} custom` : "13×13 GTO",
+        badge: overrideCount > 0 ? `${overrideCount} custom` : `${ALL_SPOTS.length} SPOTS`,
         badgeTone: "neutral",
         metricLabel: "Spot activo",
         metricValue: activeScenario.shortTitle || activeScenario.id,
@@ -902,17 +929,30 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
         return (
           <div className="space-y-4">
             <div className="bg-[#151b23] border border-[#ece7dd]/10 rounded-xl p-4">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <span className="text-[11px] font-mono text-[#ece7dd]/50">
-                  Visor Preflop · Cash 6-Max 100bb
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIsImportOpen(true)}
-                  className="text-[11px] text-[#ece7dd]/75 hover:text-[#ece7dd] border border-[#ece7dd]/15 hover:border-[#d4943a]/60 rounded px-2.5 py-1 transition-colors"
-                >
-                  Importar rango
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-mono text-[#ece7dd]/55">
+                    Visor Preflop · 6-Max 100bb · {ALL_SPOTS.length} spots
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleOpenFloatingRanges}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#d4943a]/60 bg-[#d4943a]/15 px-2.5 py-1 text-[11px] font-semibold text-[#ecc488] hover:bg-[#d4943a]/25 hover:text-white transition-colors"
+                    title="Abre una ventana compacta del tamaño exacto de la tabla para usar en sesión"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-[#d4943a]" />
+                    <span>Ventana flotante (Sesión)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsImportOpen(true)}
+                    className="text-[11px] text-[#ece7dd]/75 hover:text-[#ece7dd] border border-[#ece7dd]/15 hover:border-[#d4943a]/60 rounded-md px-2.5 py-1 transition-colors"
+                  >
+                    Importar rango
+                  </button>
+                </div>
               </div>
 
               <QuickSpotBar
@@ -922,7 +962,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
                 onSelect={setSelectedScenarioId}
               />
 
-              <div className="flex items-baseline gap-3 mt-4 pt-3 border-t border-[#ece7dd]/10">
+              <div className="flex flex-wrap items-baseline gap-3 mt-4 pt-3 border-t border-[#ece7dd]/10">
                 <h2 className="text-lg font-semibold text-[#ece7dd]">
                   {activeScenario.title}
                 </h2>
@@ -931,8 +971,8 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
                 </span>
                 <span className="text-[11px] font-mono text-[#ece7dd]/45 ml-auto">
                   {overrides[activeScenario.id]
-                    ? "Rango importado"
-                    : "Referencia aproximada"}
+                    ? "Rango personalizado"
+                    : "Referencia 6-Max 100bb"}
                 </span>
               </div>
             </div>

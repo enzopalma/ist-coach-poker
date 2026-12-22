@@ -1,12 +1,18 @@
 export type Position = "UTG" | "MP" | "CO" | "BTN" | "SB" | "BB";
 
-export type ScenarioCategory = "RFI" | "VS_OPEN" | "VS_3BET";
+export type ScenarioCategory =
+  | "RFI"
+  | "VS_OPEN"
+  | "VS_3BET"
+  | "VS_4BET"
+  | "SQUEEZE"
+  | "VS_LIMP";
 
 export interface HandFrequencies {
-  raise: number; // Open Raise, 3-Bet, or 4-Bet (%)
-  call: number;  // Call / Flat (%)
+  raise: number; // Open Raise, 3-Bet, 4-Bet, Squeeze, or Iso-Raise (%)
+  call: number;  // Call / Flat / Overcall / Check (%)
   fold: number;  // Fold (%)
-  allIn?: number; // All-In / Shove (%)
+  allIn?: number; // All-In / 5-Bet Shove (%)
 }
 
 export interface PreflopScenario {
@@ -21,6 +27,7 @@ export interface PreflopScenario {
   gtoSummary: {
     raisePct: number;
     callPct: number;
+    allInPct?: number;
     foldPct: number;
     totalCombosPlayed: number;
   };

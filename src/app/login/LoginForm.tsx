@@ -4,6 +4,7 @@ import React, { useActionState, useCallback, useState } from "react";
 import { motion, useMotionValue, useSpring } from "framer-motion";
 import { Eye, EyeOff, Lock, Mail, ArrowRight, ShieldCheck, KeyRound } from "lucide-react";
 import IstanbulBackdrop from "@/components/scene/IstanbulBackdrop";
+import IstLogo from "@/components/scene/IstLogo";
 import { IST_COORDINATES, IST_SPRING } from "@/components/scene/sceneConfig";
 import {
   AuthActionState,
@@ -95,37 +96,7 @@ export default function LoginForm({
         {/* Monogram Header */}
         <div className="flex items-center justify-between gap-3 pb-5 border-b border-[#ece7dd]/10">
           <div className="flex items-center gap-3">
-            <svg
-              width="34"
-              height="34"
-              viewBox="0 0 36 36"
-              aria-label="IST Monogram"
-              className="shrink-0"
-            >
-              <rect
-                x="1"
-                y="1"
-                width="34"
-                height="34"
-                rx="6"
-                fill="#0d1117"
-                stroke="#d4943a"
-                strokeOpacity="0.55"
-                strokeWidth="1"
-              />
-              <path
-                d="M 18 7 A 9 9 0 1 0 25 22 A 7 7 0 1 1 18 7 Z"
-                fill="#ece7dd"
-                fillOpacity="0.88"
-              />
-              <path
-                d="M 7 26 Q 18 19, 29 26"
-                fill="none"
-                stroke="#d4943a"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
+            <IstLogo size={36} />
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-lg font-bold tracking-[0.22em] text-[#ece7dd]">
