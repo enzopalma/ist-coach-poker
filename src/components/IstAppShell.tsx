@@ -159,6 +159,8 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
           preset: filterToUse.preset,
           includeBaseline: filterToUse.preset !== "ALL_TIME" ? "1" : "0",
         });
+        if (filterToUse.customFrom) params.set("from", filterToUse.customFrom);
+        if (filterToUse.customTo) params.set("to", filterToUse.customTo);
         const res = await fetch(`/api/pt4/cloud?${params.toString()}`, {
           method: "GET",
           cache: "no-store",

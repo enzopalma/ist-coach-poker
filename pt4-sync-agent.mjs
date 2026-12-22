@@ -576,6 +576,176 @@ function buildStatsSql(filterClause) {
   `;
 }
 
+function buildDailyStatsSql() {
+  return `
+    SELECT
+      to_char(DATE(s.date_played AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS play_date,
+      s.position AS pt4_pos,
+      COUNT(s.id_hand) AS hands,
+      SUM(CASE WHEN s.flg_vpip THEN 1 ELSE 0 END) AS vpip_cnt,
+      SUM(CASE WHEN s.cnt_p_raise > 0 THEN 1 ELSE 0 END) AS pfr_cnt,
+      SUM(CASE WHEN s.flg_p_open THEN 1 ELSE 0 END) AS rfi_cnt,
+      SUM(CASE WHEN s.flg_p_open_opp THEN 1 ELSE 0 END) AS rfi_opp,
+      SUM(CASE WHEN s.flg_p_3bet THEN 1 ELSE 0 END) AS threebet_cnt,
+      SUM(CASE WHEN s.flg_p_3bet_opp THEN 1 ELSE 0 END) AS threebet_opp,
+      SUM(CASE WHEN s.flg_p_first_raise AND s.flg_p_3bet_def_opp THEN 1 ELSE 0 END) AS fold_3bet_opp,
+      SUM(CASE WHEN s.flg_p_first_raise AND s.flg_p_3bet_def_opp AND s.enum_p_3bet_action = 'F' THEN 1 ELSE 0 END) AS fold_3bet_cnt,
+      SUM(CASE WHEN s.flg_p_ccall THEN 1 ELSE 0 END) AS ccall_cnt,
+      SUM(CASE WHEN s.flg_f_cbet THEN 1 ELSE 0 END) AS cbet_f_cnt,
+      SUM(CASE WHEN s.flg_f_cbet_opp THEN 1 ELSE 0 END) AS cbet_f_opp,
+      SUM(CASE WHEN s.flg_t_cbet THEN 1 ELSE 0 END) AS cbet_t_cnt,
+      SUM(CASE WHEN s.flg_t_cbet_opp THEN 1 ELSE 0 END) AS cbet_t_opp,
+      SUM(CASE WHEN s.flg_f_saw THEN 1 ELSE 0 END) AS saw_flop_cnt,
+      SUM(CASE WHEN s.flg_showdown THEN 1 ELSE 0 END) AS wtsd_cnt,
+      SUM(CASE WHEN s.flg_showdown AND s.flg_won_hand THEN 1 ELSE 0 END) AS wsd_cnt,
+      SUM(CASE WHEN s.flg_f_saw AND s.flg_won_hand THEN 1 ELSE 0 END) AS wwsf_cnt,
+      SUM(s.amt_won) AS net_won,
+      SUM(CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END) AS total_bb_won,
+      SUM(CASE WHEN l.amt_bb > 0 THEN (COALESCE(s.amt_expected_won, s.amt_won) / l.amt_bb) ELSE 0 END) AS total_ev_bb_won
+    FROM cash_hand_player_statistics s
+    LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
+    WHERE s.id_player = $1
+    GROUP BY play_date, s.position
+    ORDER BY play_date ASC;
+  `;
+}
+
+function buildDailySpotsSql() {
+  const parts = CUSTOM_SPOTS.map(
+    (spot) => `
+    SELECT
+      play_date,
+      '${spot.id}' AS spot_id,
+      COUNT(id_hand) AS hands,
+      SUM(CASE WHEN flg_f_saw THEN 1 ELSE 0 END) AS saw_flop_cnt,
+      SUM(amt_won) AS net_won,
+      SUM(bb_won) AS total_bb_won,
+      SUM(ev_bb_won) AS total_ev_bb_won,
+      SUM(CASE WHEN flg_f_cbet THEN 1 ELSE 0 END) AS cbet_f_cnt,
+      SUM(CASE WHEN flg_f_cbet_opp THEN 1 ELSE 0 END) AS cbet_f_opp,
+      SUM(CASE WHEN flg_t_cbet THEN 1 ELSE 0 END) AS cbet_t_cnt,
+      SUM(CASE WHEN flg_t_cbet_opp THEN 1 ELSE 0 END) AS cbet_t_opp,
+      SUM(CASE WHEN flg_showdown THEN 1 ELSE 0 END) AS wtsd_cnt,
+      SUM(CASE WHEN flg_showdown AND flg_won_hand THEN 1 ELSE 0 END) AS wsd_cnt,
+      SUM(CASE WHEN flg_f_saw AND flg_won_hand THEN 1 ELSE 0 END) AS wwsf_cnt
+    FROM base
+    WHERE (${spot.whereClause.replace(/\bs\./g, "")})
+    GROUP BY play_date
+  `
+  ).join("\nUNION ALL\n");
+
+  return `
+    WITH base AS (
+      SELECT
+        to_char(DATE(s.date_played AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS play_date,
+        s.id_hand,
+        s.position,
+        s.flg_p_open,
+        s.flg_p_first_raise,
+        s.cnt_p_face_limpers,
+        s.flg_p_3bet,
+        s.flg_p_3bet_opp,
+        s.flg_p_3bet_def_opp,
+        s.enum_p_3bet_action,
+        s.flg_p_4bet_def_opp,
+        s.cnt_p_call,
+        s.cnt_p_raise,
+        s.flg_f_saw,
+        s.flg_f_has_position,
+        s.flg_f_first,
+        s.flg_f_cbet,
+        s.flg_f_cbet_opp,
+        s.flg_t_cbet,
+        s.flg_t_cbet_opp,
+        s.flg_showdown,
+        s.flg_won_hand,
+        s.amt_won,
+        CASE WHEN l.amt_bb > 0 THEN (h.amt_pot / l.amt_bb) ELSE 0 END AS pot_bb,
+        CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END AS bb_won,
+        CASE WHEN l.amt_bb > 0 THEN (COALESCE(s.amt_expected_won, s.amt_won) / l.amt_bb) ELSE 0 END AS ev_bb_won
+      FROM cash_hand_player_statistics s
+      JOIN cash_hand_summary h ON h.id_hand = s.id_hand
+      LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
+      WHERE s.id_player = $1
+        AND (s.flg_f_saw OR s.flg_p_first_raise OR s.flg_p_3bet OR s.flg_p_open)
+    )
+    ${parts}
+  `;
+}
+
+function buildDailyBucketsSummary(dailyStatsRows, dailySpotsRows, playerName, database, liveMeta) {
+  const byDate = new Map();
+  const ensureDay = (dateStr) => {
+    let day = byDate.get(dateStr);
+    if (!day) {
+      day = { date: dateStr, positions: {}, spots: {} };
+      byDate.set(dateStr, day);
+    }
+    return day;
+  };
+
+  for (const row of dailyStatsRows) {
+    const pos = mapPt4Pos(row.pt4_pos);
+    if (!pos || !row.play_date) continue;
+    const hands = Number(row.hands || 0);
+    if (hands <= 0) continue;
+    const day = ensureDay(String(row.play_date));
+    const b = day.positions[pos] || emptyBucket();
+    b.hands += hands;
+    b.vpip_cnt += Number(row.vpip_cnt || 0);
+    b.pfr_cnt += Number(row.pfr_cnt || 0);
+    b.rfi_cnt += Number(row.rfi_cnt || 0);
+    b.rfi_opp += Number(row.rfi_opp || 0);
+    b.threebet_cnt += Number(row.threebet_cnt || 0);
+    b.threebet_opp += Number(row.threebet_opp || 0);
+    b.fold_3bet_opp += Number(row.fold_3bet_opp || 0);
+    b.fold_3bet_cnt += Number(row.fold_3bet_cnt || 0);
+    b.ccall_cnt += Number(row.ccall_cnt || 0);
+    b.cbet_f_cnt += Number(row.cbet_f_cnt || 0);
+    b.cbet_f_opp += Number(row.cbet_f_opp || 0);
+    b.cbet_t_cnt += Number(row.cbet_t_cnt || 0);
+    b.cbet_t_opp += Number(row.cbet_t_opp || 0);
+    b.saw_flop_cnt += Number(row.saw_flop_cnt || 0);
+    b.wtsd_cnt += Number(row.wtsd_cnt || 0);
+    b.wsd_cnt += Number(row.wsd_cnt || 0);
+    b.wwsf_cnt += Number(row.wwsf_cnt || 0);
+    b.net_won = Number((b.net_won + Number(row.net_won || 0)).toFixed(4));
+    b.total_bb_won = Number((b.total_bb_won + Number(row.total_bb_won || 0)).toFixed(4));
+    b.total_ev_bb_won = Number((b.total_ev_bb_won + Number(row.total_ev_bb_won || 0)).toFixed(4));
+    day.positions[pos] = b;
+  }
+
+  for (const row of dailySpotsRows) {
+    if (!row.play_date || !row.spot_id) continue;
+    const hands = Number(row.hands || 0);
+    if (hands <= 0) continue;
+    const day = ensureDay(String(row.play_date));
+    day.spots[row.spot_id] = {
+      hands,
+      saw_flop_cnt: Number(row.saw_flop_cnt || 0),
+      net_won: Number(Number(row.net_won || 0).toFixed(4)),
+      total_bb_won: Number(Number(row.total_bb_won || 0).toFixed(4)),
+      total_ev_bb_won: Number(Number(row.total_ev_bb_won || 0).toFixed(4)),
+      cbet_f_cnt: Number(row.cbet_f_cnt || 0),
+      cbet_f_opp: Number(row.cbet_f_opp || 0),
+      cbet_t_cnt: Number(row.cbet_t_cnt || 0),
+      cbet_t_opp: Number(row.cbet_t_opp || 0),
+      wtsd_cnt: Number(row.wtsd_cnt || 0),
+      wsd_cnt: Number(row.wsd_cnt || 0),
+      wwsf_cnt: Number(row.wwsf_cnt || 0),
+    };
+  }
+
+  const days = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    version: 1,
+    playerName,
+    databaseName: database,
+    liveMeta,
+    days,
+  };
+}
+
 async function upsertSnapshotsToSupabase(rows) {
   const headers = {
     apikey: supabaseSecretKey,
@@ -638,42 +808,43 @@ async function syncOnce() {
       `
       SELECT
         COUNT(*) AS total_hands,
-        MAX(s.date_played) AS last_hand_at,
-        COUNT(*) FILTER (WHERE s.date_played >= CURRENT_DATE) AS hands_today,
-        COUNT(*) FILTER (WHERE s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '1 hour')) AS hands_last_hour
+        (MAX(s.date_played) AT TIME ZONE 'UTC') AS last_hand_at,
+        COUNT(*) FILTER (WHERE (s.date_played AT TIME ZONE 'UTC') >= CURRENT_DATE) AS hands_today,
+        COUNT(*) FILTER (WHERE s.date_played >= ((NOW() AT TIME ZONE 'UTC') - INTERVAL '1 hour')) AS hands_last_hour
       FROM cash_hand_player_statistics s
       WHERE s.id_player = $1;
       `,
       [hero.id_player]
     );
     const meta = metaRes.rows[0] || {};
+    // Mesas simultáneas activas AHORA: mesas distintas con manos jugadas en los últimos 2 minutos (UTC).
+    // No usar live_cash_table porque PT4 acumula todas las mesas abiertas en la sesión sin borrar las cerradas.
+    const liveTablesRes = await client.query(
+      `
+      SELECT
+        COUNT(DISTINCT h.id_table) AS active_tables_live
+      FROM cash_hand_player_statistics s
+      JOIN cash_hand_summary h ON h.id_hand = s.id_hand
+      WHERE s.id_player = $1
+        AND s.date_played >= ((NOW() AT TIME ZONE 'UTC') - INTERVAL '2 minutes');
+      `,
+      [hero.id_player]
+    );
+    const lt = liveTablesRes.rows[0] || {};
+    const activeTablesLive = Number(lt.active_tables_live || 0);
+
     const todayKey = new Date().toISOString().slice(0, 10);
-    const fingerprint = `${hero.player_name}|${meta.total_hands}|${meta.last_hand_at}|${todayKey}`;
+    const fingerprint = `${hero.player_name}|${meta.total_hands}|${meta.last_hand_at}|${activeTablesLive}|${todayKey}`;
 
     if (!forceSync && watchMode && fingerprint === lastFingerprint) {
       return;
     }
 
-    const liveTablesRes = await client.query(
-      `
-      SELECT
-        (SELECT COUNT(*) FROM live_cash_table) AS pt4_live_tables,
-        (SELECT COUNT(DISTINCT h.id_table)
-         FROM cash_hand_player_statistics s
-         JOIN cash_hand_summary h ON h.id_hand = s.id_hand
-         WHERE s.id_player = $1
-           AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '3 minutes')) AS recent_tables;
-      `,
-      [hero.id_player]
-    );
-    const lt = liveTablesRes.rows[0] || {};
-    const pt4LiveTables = Number(lt.pt4_live_tables || 0);
-    const recentTables = Number(lt.recent_tables || 0);
     const liveMeta = {
       lastHandAt: meta.last_hand_at ? new Date(meta.last_hand_at).toISOString() : null,
       handsToday: Number(meta.hands_today || 0),
       handsLastHour: Number(meta.hands_last_hour || 0),
-      activeTablesLive: pt4LiveTables > 0 ? pt4LiveTables : recentTables,
+      activeTablesLive,
     };
 
     const syncedAt = new Date().toISOString();
@@ -705,6 +876,26 @@ async function syncOnce() {
         synced_at: syncedAt,
       });
     }
+
+    // Sincronizar también el historial agrupado por día para habilitar "Desde - Hasta" (CUSTOM_DATE) en la nube
+    const dailyStatsRes = await client.query(buildDailyStatsSql(), [hero.id_player]);
+    const dailySpotsRes = await client.query(buildDailySpotsSql(), [hero.id_player]);
+    const dailyBuckets = buildDailyBucketsSummary(
+      dailyStatsRes.rows,
+      dailySpotsRes.rows,
+      hero.player_name,
+      pgConfig.database,
+      liveMeta
+    );
+    snapshots.push({
+      player_name: hero.player_name,
+      preset: "DAILY_BUCKETS",
+      database_name: pgConfig.database,
+      total_hands: Number(meta.total_hands || 0),
+      last_hand_at: liveMeta.lastHandAt,
+      summary: dailyBuckets,
+      synced_at: syncedAt,
+    });
 
     const nowStr = new Date().toLocaleTimeString();
 

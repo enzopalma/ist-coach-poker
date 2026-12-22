@@ -145,10 +145,10 @@ function buildFilterClause(
     clause = " AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '90 days')";
   } else if (preset === "CUSTOM_DATE" && customFrom) {
     params.push(customFrom);
-    clause = ` AND s.date_played >= $${params.length}`;
+    clause = ` AND DATE(s.date_played AT TIME ZONE 'UTC') >= $${params.length}::date`;
     if (customTo) {
-      params.push(`${customTo} 23:59:59`);
-      clause += ` AND s.date_played <= $${params.length}`;
+      params.push(customTo);
+      clause += ` AND DATE(s.date_played AT TIME ZONE 'UTC') <= $${params.length}::date`;
     }
   } else if (
     ["LAST_1K", "LAST_5K", "LAST_10K", "LAST_25K", "LAST_50K"].includes(preset)
@@ -677,41 +677,41 @@ async function handlePt4Request(params: {
       resolvedPlayerName = topPlayerRes.rows[0].player_name;
     }
 
-    // Live activity metadata
+    // Live activity metadata (PT4 almacena date_played en UTC sin timezone)
     const liveMetaRes = await client.query(
       `
       SELECT
-        MAX(s.date_played) AS last_hand_at,
-        COUNT(*) FILTER (WHERE s.date_played >= CURRENT_DATE) AS hands_today,
-        COUNT(*) FILTER (WHERE s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '1 hour')) AS hands_last_hour
+        (MAX(s.date_played) AT TIME ZONE 'UTC') AS last_hand_at,
+        COUNT(*) FILTER (WHERE (s.date_played AT TIME ZONE 'UTC') >= CURRENT_DATE) AS hands_today,
+        COUNT(*) FILTER (WHERE s.date_played >= ((NOW() AT TIME ZONE 'UTC') - INTERVAL '1 hour')) AS hands_last_hour
       FROM cash_hand_player_statistics s
       WHERE s.id_player = $1;
       `,
       [targetPlayerId]
     );
 
+    // Mesas simultáneas activas AHORA: mesas distintas con manos jugadas en los últimos 2 minutos (UTC).
+    // Nota: NO usar live_cash_table porque PT4 acumula ahí TODAS las mesas abiertas de la sesión sin borrar las cerradas.
     const liveTablesRes = await client.query(
       `
       SELECT
-        (SELECT COUNT(*) FROM live_cash_table) AS pt4_live_tables,
-        (SELECT COUNT(DISTINCT h.id_table)
-         FROM cash_hand_player_statistics s
-         JOIN cash_hand_summary h ON h.id_hand = s.id_hand
-         WHERE s.id_player = $1
-           AND s.date_played >= (CURRENT_TIMESTAMP - INTERVAL '3 minutes')) AS recent_tables;
+        COUNT(DISTINCT h.id_table) AS active_tables_live
+      FROM cash_hand_player_statistics s
+      JOIN cash_hand_summary h ON h.id_hand = s.id_hand
+      WHERE s.id_player = $1
+        AND s.date_played >= ((NOW() AT TIME ZONE 'UTC') - INTERVAL '2 minutes');
       `,
       [targetPlayerId]
     );
 
     const lm = liveMetaRes.rows[0] || {};
     const lt = liveTablesRes.rows[0] || {};
-    const pt4LiveTables = Number(lt.pt4_live_tables || 0);
-    const recentTables = Number(lt.recent_tables || 0);
+    const activeTablesLive = Number(lt.active_tables_live || 0);
     const liveMeta = {
       lastHandAt: lm.last_hand_at ? new Date(lm.last_hand_at).toISOString() : null,
       handsToday: Number(lm.hands_today || 0),
       handsLastHour: Number(lm.hands_last_hour || 0),
-      activeTablesLive: pt4LiveTables > 0 ? pt4LiveTables : recentTables,
+      activeTablesLive,
     };
 
     const { clause, params: queryParams, preset } = buildFilterClause(sampleFilter, [

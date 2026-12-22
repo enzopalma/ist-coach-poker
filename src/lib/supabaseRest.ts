@@ -1,12 +1,12 @@
 import { Pt4DatabaseSummary, SampleFilterPreset } from "@/data/pt4Analytics";
 
-export interface CloudSnapshotRow {
+export interface CloudSnapshotRow<T = Pt4DatabaseSummary> {
   player_name: string;
   preset: string;
   database_name: string;
   total_hands: number;
   last_hand_at: string | null;
-  summary: Pt4DatabaseSummary;
+  summary: T;
   synced_at: string;
 }
 
@@ -37,10 +37,10 @@ function buildHeaders(secretKey: string): Record<string, string> {
   return headers;
 }
 
-export async function fetchCloudSnapshot(
-  preset: SampleFilterPreset,
+export async function fetchCloudSnapshot<T = Pt4DatabaseSummary>(
+  preset: SampleFilterPreset | "DAILY_BUCKETS",
   playerName?: string
-): Promise<CloudSnapshotRow | null> {
+): Promise<CloudSnapshotRow<T> | null> {
   const { url, secretKey } = getSupabaseConfig();
   if (!url || !secretKey) {
     throw new Error("Supabase no está configurado en el servidor.");
@@ -67,7 +67,7 @@ export async function fetchCloudSnapshot(
     throw new Error(`Error leyendo Supabase (${res.status}): ${bodyText}`);
   }
 
-  const rows = (await res.json()) as CloudSnapshotRow[];
+  const rows = (await res.json()) as CloudSnapshotRow<T>[];
   return rows.length > 0 ? rows[0] : null;
 }
 
