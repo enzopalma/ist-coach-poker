@@ -283,15 +283,37 @@ export default function WarmupRoutine({
     [sessionHistory, diffMode]
   );
 
-  // Insight automático comparando el mejor vs peor bucket con datos de BB
+  // Insight automático comparando el mejor vs peor bucket (prioriza EV bb/100 si hay datos)
   const differentialInsight = useMemo(() => {
+    const withEv = differentialBuckets.filter((b) => b.evBb100 !== null);
+    if (withEv.length >= 2) {
+      const sorted = [...withEv].sort((a, b) => (b.evBb100 ?? 0) - (a.evBb100 ?? 0));
+      const best = sorted[0];
+      const worst = sorted[sorted.length - 1];
+      const diff = Number(((best.evBb100 ?? 0) - (worst.evBb100 ?? 0)).toFixed(1));
+      return {
+        metricLabel: "EV bb/100",
+        best,
+        worst,
+        bestVal: best.evBb100 ?? 0,
+        worstVal: worst.evBb100 ?? 0,
+        diff,
+      };
+    }
     const withBb = differentialBuckets.filter((b) => b.bb100 !== null);
     if (withBb.length < 2) return null;
     const sorted = [...withBb].sort((a, b) => (b.bb100 ?? 0) - (a.bb100 ?? 0));
     const best = sorted[0];
     const worst = sorted[sorted.length - 1];
     const diff = Number(((best.bb100 ?? 0) - (worst.bb100 ?? 0)).toFixed(1));
-    return { best, worst, diff };
+    return {
+      metricLabel: "bb/100",
+      best,
+      worst,
+      bestVal: best.bb100 ?? 0,
+      worstVal: worst.bb100 ?? 0,
+      diff,
+    };
   }, [differentialBuckets]);
 
   // Resumen global del historial de sesiones (para mostrar bb/100 agregado)
@@ -787,12 +809,12 @@ export default function WarmupRoutine({
                 </div>
               </div>
 
-              {/* 4. Mesas en Promedio (ponderado por minutos con cada cantidad abierta) */}
+              {/* 4. Mesas Simultáneas Promedio */}
               <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3.5 flex flex-col justify-between space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
                   <span className="flex items-center gap-1 font-medium">
                     <Layers className="w-3 h-3 text-indigo-400" />
-                    Mesas Promedio
+                    Mesas Simultáneas
                   </span>
                   <span
                     className={`text-[10px] font-mono ${
@@ -807,25 +829,16 @@ export default function WarmupRoutine({
                   <span className="text-2xl sm:text-3xl font-black font-mono text-indigo-300 tabular-nums">
                     {liveMetrics.avgTables > 0 ? liveMetrics.avgTables.toFixed(1) : "—"}
                   </span>
-                  <span className="text-[11px] text-slate-400">mesas</span>
+                  <span className="text-[11px] text-slate-400">mesas prom.</span>
                 </div>
 
-                <div className="text-[10px] text-slate-400 truncate">
-                  {liveMetrics.tableBreakdown.length > 0 ? (
-                    <span
-                      className="font-mono text-slate-300"
-                      title={liveMetrics.tableBreakdown
-                        .map((e) => `${e.tables} mesas: ${formatDurationShort(e.seconds)}`)
-                        .join(" · ")}
-                    >
-                      {liveMetrics.tableBreakdown
-                        .map((e) => `${e.tables}m (${formatDurationShort(e.seconds)})`)
-                        .join(" · ")}
-                    </span>
+                <div className="text-[10px] text-slate-400">
+                  {liveMetrics.avgTables > 0 ? (
+                    <span>Promedio simultáneo de esta sesión</span>
                   ) : isReadingPt4TablesAuto ? (
-                    <span>Leyendo mesas abiertas PT4</span>
+                    <span>Detectando mesas simultáneas en PT4</span>
                   ) : (
-                    <span>Promedio ponderado por tiempo</span>
+                    <span>Promedio de mesas abiertas al mismo tiempo</span>
                   )}
                 </div>
               </div>
@@ -834,7 +847,7 @@ export default function WarmupRoutine({
             {/* Barra inferior: Mesas abiertas en este momento (Auto PT4 o ajuste rápido) */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70 text-[11px]">
               <div className="flex items-center gap-2">
-                <span className="text-slate-400">Mesas abiertas ahora:</span>
+                <span className="text-slate-400">Mesas simultáneas ahora:</span>
                 <div className="flex items-center gap-1 bg-slate-950 px-1.5 py-0.5 rounded-lg border border-slate-800">
                   <button
                     type="button"
@@ -876,12 +889,6 @@ export default function WarmupRoutine({
                   </span>
                 )}
               </div>
-
-              {liveMetrics.trackedTableSeconds > 0 && (
-                <span className="text-[10px] text-slate-500 font-mono">
-                  Tiempo con mesas: {formatDurationShort(liveMetrics.trackedTableSeconds)}
-                </span>
-              )}
             </div>
           </div>
 
@@ -935,7 +942,7 @@ export default function WarmupRoutine({
                           : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
                       }`}
                     >
-                      Por Mesas Promedio
+                      Por Mesas Simultáneas
                     </button>
                     <button
                       type="button"
@@ -1080,19 +1087,19 @@ export default function WarmupRoutine({
                         <p className="text-slate-200 leading-relaxed">
                           Diferencial de{" "}
                           <strong className="text-emerald-300 font-mono">
-                            +{differentialInsight.diff} bb/100
+                            +{differentialInsight.diff} {differentialInsight.metricLabel}
                           </strong>
                           : rindes mejor en{" "}
                           <strong className="text-white">{differentialInsight.best.label}</strong> (
                           <span className="font-mono text-emerald-300">
-                            {(differentialInsight.best.bb100 ?? 0) >= 0 ? "+" : ""}
-                            {differentialInsight.best.bb100} bb/100
+                            {differentialInsight.bestVal >= 0 ? "+" : ""}
+                            {differentialInsight.bestVal} {differentialInsight.metricLabel}
                           </span>
                           ) frente a{" "}
                           <strong className="text-white">{differentialInsight.worst.label}</strong> (
                           <span className="font-mono text-rose-300">
-                            {(differentialInsight.worst.bb100 ?? 0) >= 0 ? "+" : ""}
-                            {differentialInsight.worst.bb100} bb/100
+                            {differentialInsight.worstVal >= 0 ? "+" : ""}
+                            {differentialInsight.worstVal} {differentialInsight.metricLabel}
                           </span>
                           ).
                         </p>
@@ -1140,11 +1147,15 @@ export default function WarmupRoutine({
                             {b.evBb100 !== null && (
                               <div className="text-right">
                                 <span className="text-[10px] text-slate-500 block font-sans">
-                                  EV
+                                  EV bb/100
                                 </span>
-                                <span className="text-sky-300 font-semibold">
+                                <span
+                                  className={`font-bold ${
+                                    b.evBb100 >= 0 ? "text-sky-300" : "text-rose-300"
+                                  }`}
+                                >
                                   {b.evBb100 >= 0 ? "+" : ""}
-                                  {b.evBb100}
+                                  {b.evBb100} bb/100
                                 </span>
                               </div>
                             )}
@@ -1219,12 +1230,6 @@ export default function WarmupRoutine({
                         hour: "2-digit",
                         minute: "2-digit",
                       });
-                      const breakdownText = rec.tableTimeBreakdown
-                        ? Object.entries(rec.tableTimeBreakdown)
-                            .sort((a, b) => Number(a[0]) - Number(b[0]))
-                            .map(([t, s]) => `${t}m: ${formatDurationShort(s)}`)
-                            .join(" · ")
-                        : null;
                       const sessionBb100 =
                         rec.bb100 !== null
                           ? rec.bb100
@@ -1278,13 +1283,10 @@ export default function WarmupRoutine({
                             <div className="text-[11px] text-slate-400 font-mono">
                               {rec.hands.toLocaleString()} manos ·{" "}
                               <span className="text-amber-300">{rec.handsPerHour} h/hr</span> ·{" "}
-                              <span className="text-indigo-300">{rec.avgTables} mesas prom.</span>
+                              <span className="text-indigo-300">
+                                {rec.avgTables.toFixed(1)} mesas simult.
+                              </span>
                             </div>
-                            {breakdownText && (
-                              <div className="text-[10px] text-slate-500 font-mono">
-                                Detalle mesas: {breakdownText}
-                              </div>
-                            )}
                             {rec.notes && (
                               <p className="text-[11px] text-slate-400 italic">{rec.notes}</p>
                             )}

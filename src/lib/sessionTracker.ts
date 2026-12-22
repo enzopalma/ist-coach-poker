@@ -492,22 +492,42 @@ export function computeDifferentialBuckets(
     mode === "TABLES"
       ? [
           {
-            id: "t-low",
-            label: "1 – 3 mesas",
-            match: (r: SavedSessionRecord) => r.avgTables > 0 && r.avgTables < 3.5,
+            id: "t-1",
+            label: "1 mesa",
+            match: (r: SavedSessionRecord) => r.avgTables > 0 && r.avgTables < 1.5,
           },
           {
-            id: "t-mid",
-            label: "4 – 5 mesas",
-            match: (r: SavedSessionRecord) => r.avgTables >= 3.5 && r.avgTables < 5.5,
+            id: "t-2",
+            label: "2 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 1.5 && r.avgTables < 2.5,
           },
           {
-            id: "t-high",
-            label: "6 – 7 mesas",
-            match: (r: SavedSessionRecord) => r.avgTables >= 5.5 && r.avgTables < 7.5,
+            id: "t-3",
+            label: "3 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 2.5 && r.avgTables < 3.5,
           },
           {
-            id: "t-ultra",
+            id: "t-4",
+            label: "4 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 3.5 && r.avgTables < 4.5,
+          },
+          {
+            id: "t-5",
+            label: "5 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 4.5 && r.avgTables < 5.5,
+          },
+          {
+            id: "t-6",
+            label: "6 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 5.5 && r.avgTables < 6.5,
+          },
+          {
+            id: "t-7",
+            label: "7 mesas",
+            match: (r: SavedSessionRecord) => r.avgTables >= 6.5 && r.avgTables < 7.5,
+          },
+          {
+            id: "t-8plus",
             label: "8+ mesas",
             match: (r: SavedSessionRecord) => r.avgTables >= 7.5,
           },

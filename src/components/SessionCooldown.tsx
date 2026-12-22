@@ -205,13 +205,6 @@ export default function SessionCooldown({
     }
   }
 
-  const pendingBreakdownText = pendingSession?.tableTimeBreakdown
-    ? Object.entries(pendingSession.tableTimeBreakdown)
-        .sort((a, b) => Number(a[0]) - Number(b[0]))
-        .map(([t, s]) => `${t}m (${formatDurationShort(s)})`)
-        .join(" · ")
-    : null;
-
   const previewBbNum =
     bbResult.trim() === "" ? pendingSession?.bbWon ?? null : Number(bbResult.replace(",", "."));
   const previewBbValid =
@@ -391,7 +384,7 @@ export default function SessionCooldown({
                     <div className="bg-slate-900/80 rounded-lg py-1.5 px-2 border border-slate-800">
                       <span className="text-[10px] text-slate-400 flex items-center justify-center gap-0.5">
                         <Layers className="w-2.5 h-2.5 text-indigo-400" />
-                        Mesas Prom.
+                        Mesas Simult.
                       </span>
                       <span className="text-sm font-bold font-mono text-indigo-300">
                         {pendingSession.avgTables > 0
@@ -400,12 +393,6 @@ export default function SessionCooldown({
                       </span>
                     </div>
                   </div>
-
-                  {pendingBreakdownText && (
-                    <div className="text-[10px] text-slate-400 font-mono text-center">
-                      Tiempo por mesas: {pendingBreakdownText}
-                    </div>
-                  )}
 
                   {pendingSession.evBbWon !== null && (
                     <div className="text-[10px] text-sky-300 font-mono text-center">
@@ -648,13 +635,6 @@ export default function SessionCooldown({
           ) : (
             <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
               {history.map((rec) => {
-                const recBreakdown = rec.tableTimeBreakdown
-                  ? Object.entries(rec.tableTimeBreakdown)
-                      .sort((a, b) => Number(a[0]) - Number(b[0]))
-                      .map(([t, s]) => `${t}m: ${formatDurationShort(s)}`)
-                      .join(" · ")
-                  : null;
-
                 return (
                   <div
                     key={rec.id}
@@ -762,12 +742,6 @@ export default function SessionCooldown({
                         </button>
                       </div>
                     </div>
-
-                    {recBreakdown && (
-                      <div className="text-[10px] text-slate-500 font-mono">
-                        Detalle mesas: {recBreakdown}
-                      </div>
-                    )}
 
                     {rec.notes && (
                       <p className="text-xs text-slate-300 bg-slate-900/80 p-2 rounded border border-slate-800 leading-relaxed">
