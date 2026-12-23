@@ -19,7 +19,7 @@ import PostflopExplorer from "@/components/PostflopExplorer";
 import Pt4AnalyticsDashboard from "@/components/Pt4AnalyticsDashboard";
 import StudyRoomTrainer from "@/components/StudyRoomTrainer";
 import WarmupRoutine from "@/components/WarmupRoutine";
-import HandAnalysisLab from "@/components/HandAnalysisLab";
+import PoolPlayersHub from "@/components/PoolPlayersHub";
 import SessionCooldown from "@/components/SessionCooldown";
 import BankrollTracker from "@/components/BankrollTracker";
 import ExploitGuide from "@/components/ExploitGuide";
@@ -59,7 +59,7 @@ import { ExternalLink, Sparkles } from "lucide-react";
 const DEFAULT_SUBVIEWS: Record<StationId, string> = {
   session: "session",
   cooldown: "cooldown",
-  "hand-lab": "hand-lab",
+  pool: "pool",
   leaks: "leaks",
   preflop: "preflop",
   study: "drills",
@@ -935,11 +935,11 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
           ? "Completar"
           : `${sessionHistory.length} sesiones`,
       },
-      "hand-lab": {
-        badge: "EJE CENTRAL",
+      pool: {
+        badge: "MDA & NOTAS",
         badgeTone: "amber",
-        metricLabel: "Replayer · Líneas · Spots",
-        metricValue: "Laboratorio",
+        metricLabel: "Pool · Perfiles · Notas",
+        metricValue: "Jugadores",
       },
       leaks: {
         badge: isLiveActive ? "PT4 LIVE" : "PT4 STATS",
@@ -1034,8 +1034,13 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
           />
         );
 
-      case "hand-lab":
-        return <HandAnalysisLab />;
+      case "pool":
+        return (
+          <PoolPlayersHub
+            dataMode={dataMode}
+            onOpenDbModal={() => setIsDbModalOpen(true)}
+          />
+        );
 
       case "leaks":
         return (

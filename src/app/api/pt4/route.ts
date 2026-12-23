@@ -14,6 +14,10 @@ import {
   Pt4RawHandRow,
   detectSessionsFromHandRows,
 } from "@/lib/pt4SessionDetector";
+import {
+  RawPt4PlayerRow,
+  buildPoolAnalysisPayload,
+} from "@/lib/poolAnalytics";
 
 export const dynamic = "force-dynamic";
 
@@ -610,6 +614,7 @@ async function handlePt4Request(params: {
   includeBaseline?: boolean;
   days?: number;
   gapMinutes?: number;
+  minHands?: number;
 }) {
   const {
     config,
@@ -618,6 +623,7 @@ async function handlePt4Request(params: {
     includeBaseline = false,
     days = 14,
     gapMinutes = 30,
+    minHands = 30,
   } = params;
   const client = new Client({
     host: config.host,
@@ -726,6 +732,71 @@ async function handlePt4Request(params: {
         days: safeDays,
         gapMinutes: safeGapMinutes,
         sessions,
+      });
+    }
+
+    if (action === "pool_analysis") {
+      const safeMinHands = Math.max(15, Math.min(500, Math.round(Number(minHands) || 30)));
+      const totalPlayersRes = await client.query(
+        `SELECT COUNT(DISTINCT id_player) AS total_players FROM cash_hand_player_statistics WHERE id_player <> $1`,
+        [targetPlayerId]
+      );
+      const totalPlayersInDb = Number(totalPlayersRes.rows[0]?.total_players || 0);
+
+      const poolRes = await client.query<RawPt4PlayerRow>(
+        `
+        SELECT
+          p.player_name,
+          COUNT(s.id_hand) AS hands,
+          SUM(CASE WHEN s.flg_vpip THEN 1 ELSE 0 END) AS vpip_cnt,
+          SUM(CASE WHEN s.cnt_p_raise > 0 THEN 1 ELSE 0 END) AS pfr_cnt,
+          SUM(CASE WHEN s.flg_p_limp THEN 1 ELSE 0 END) AS limp_cnt,
+          SUM(CASE WHEN s.flg_p_3bet THEN 1 ELSE 0 END) AS threebet_cnt,
+          SUM(CASE WHEN s.flg_p_3bet_opp THEN 1 ELSE 0 END) AS threebet_opp,
+          SUM(CASE WHEN s.flg_p_first_raise AND s.flg_p_3bet_def_opp AND s.enum_p_3bet_action = 'F' THEN 1 ELSE 0 END) AS fold_3bet_cnt,
+          SUM(CASE WHEN s.flg_p_first_raise AND s.flg_p_3bet_def_opp THEN 1 ELSE 0 END) AS fold_3bet_opp,
+          SUM(CASE WHEN s.flg_p_ccall THEN 1 ELSE 0 END) AS ccall_cnt,
+          SUM(CASE WHEN s.flg_steal_att THEN 1 ELSE 0 END) AS steal_cnt,
+          SUM(CASE WHEN s.flg_steal_opp THEN 1 ELSE 0 END) AS steal_opp,
+          SUM(CASE WHEN s.flg_f_cbet THEN 1 ELSE 0 END) AS cbet_f_cnt,
+          SUM(CASE WHEN s.flg_f_cbet_opp THEN 1 ELSE 0 END) AS cbet_f_opp,
+          SUM(CASE WHEN s.flg_t_cbet THEN 1 ELSE 0 END) AS cbet_t_cnt,
+          SUM(CASE WHEN s.flg_t_cbet_opp THEN 1 ELSE 0 END) AS cbet_t_opp,
+          SUM(CASE WHEN s.flg_f_cbet_def_opp AND s.enum_f_cbet_action = 'F' THEN 1 ELSE 0 END) AS fold_cbet_f_cnt,
+          SUM(CASE WHEN s.flg_f_cbet_def_opp THEN 1 ELSE 0 END) AS fold_cbet_f_opp,
+          SUM(CASE WHEN s.flg_t_cbet_def_opp AND s.enum_t_cbet_action = 'F' THEN 1 ELSE 0 END) AS fold_cbet_t_cnt,
+          SUM(CASE WHEN s.flg_t_cbet_def_opp THEN 1 ELSE 0 END) AS fold_cbet_t_opp,
+          SUM(CASE WHEN s.flg_f_donk THEN 1 ELSE 0 END) AS donk_f_cnt,
+          SUM(CASE WHEN s.flg_f_donk_opp THEN 1 ELSE 0 END) AS donk_f_opp,
+          SUM(CASE WHEN s.flg_f_saw THEN 1 ELSE 0 END) AS saw_flop_cnt,
+          SUM(CASE WHEN s.flg_showdown THEN 1 ELSE 0 END) AS wtsd_cnt,
+          SUM(CASE WHEN s.flg_showdown AND s.flg_won_hand THEN 1 ELSE 0 END) AS wsd_cnt,
+          SUM(CASE WHEN s.flg_f_saw AND s.flg_won_hand THEN 1 ELSE 0 END) AS wwsf_cnt,
+          SUM(CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END) AS total_bb_won,
+          (MAX(s.date_played) AT TIME ZONE 'UTC') AS last_played_at
+        FROM cash_hand_player_statistics s
+        JOIN player p ON p.id_player = s.id_player
+        LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
+        WHERE s.id_player <> $1
+        GROUP BY p.id_player, p.player_name
+        HAVING COUNT(s.id_hand) >= $2
+        ORDER BY hands DESC;
+        `,
+        [targetPlayerId, safeMinHands]
+      );
+
+      const pool = buildPoolAnalysisPayload(poolRes.rows, {
+        source: "POSTGRES_LIVE",
+        heroName: resolvedPlayerName,
+        databaseName: config.database,
+        totalPlayersInDb,
+        minHandsForMda: 50,
+        maxPlayers: 1200,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        pool,
       });
     }
 
@@ -843,6 +914,7 @@ export async function GET(req: NextRequest) {
   const action = sp.get("action") || "fetch_stats";
   const days = sp.get("days") ? Number(sp.get("days")) : 14;
   const gapMinutes = sp.get("gapMinutes") ? Number(sp.get("gapMinutes")) : 30;
+  const minHands = sp.get("minHands") ? Number(sp.get("minHands")) : 30;
 
   return handlePt4Request({
     config: { ...DEFAULT_PT4_CONFIG, playerName },
@@ -851,6 +923,7 @@ export async function GET(req: NextRequest) {
     includeBaseline: sp.get("includeBaseline") === "1",
     days,
     gapMinutes,
+    minHands,
   });
 }
 
@@ -872,6 +945,7 @@ export async function POST(req: NextRequest) {
       includeBaseline = false,
       days = 14,
       gapMinutes = 30,
+      minHands = 30,
     } = body;
 
     if (typeof host !== "string" || !isAllowedPt4Host(host)) {
@@ -892,6 +966,7 @@ export async function POST(req: NextRequest) {
       includeBaseline,
       days: Number(days) || 14,
       gapMinutes: Number(gapMinutes) || 30,
+      minHands: Number(minHands) || 30,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Solicitud inválida";

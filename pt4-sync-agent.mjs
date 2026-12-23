@@ -873,6 +873,301 @@ function buildRecentSessionsSummary(handRows, playerName, database, days = 30, g
   };
 }
 
+function classifyPoolArchetype(stats) {
+  if (stats.hands < 30) return "UNKNOWN";
+  const gap = stats.vpip - stats.pfr;
+  if (stats.vpip > 35 && stats.pfr >= 21) return "REC_AGRO";
+  if ((stats.vpip >= 28 && gap >= 9.5) || (stats.limp >= 12 && stats.pfr < 17)) {
+    return "REC_PASSIVE";
+  }
+  if (stats.vpip < 19 && gap <= 8) return "NIT";
+  if (stats.vpip > 27 && stats.vpip <= 35 && stats.pfr >= 20 && gap < 9.5) {
+    return "REG_LAG";
+  }
+  if (gap >= 10) return "REC_PASSIVE";
+  if (stats.vpip < 19) return "NIT";
+  return "REG_TAG";
+}
+
+function detectPoolExploits(p) {
+  const leaks = [];
+  if (p.hands >= 40 && p.limp >= 15) {
+    leaks.push(`Limpea mucho (${p.limp}%) → isolar por valor amplio`);
+  }
+  if (p.foldTo3BetOpp >= 8 && p.foldTo3Bet >= 62) {
+    leaks.push(`Over-foldea al 3-bet (${p.foldTo3Bet}%) → 3-bet light rentable`);
+  } else if (p.foldTo3BetOpp >= 8 && p.foldTo3Bet <= 35) {
+    leaks.push(`Paga casi todo al 3-bet (${p.foldTo3Bet}% fold) → 3-bet lineal por valor`);
+  }
+  if (p.threeBetOpp >= 25 && p.threeBet <= 4) {
+    leaks.push(`3-bet muy tight (${p.threeBet}%) → respetar sus 3-bets`);
+  } else if (p.threeBetOpp >= 25 && p.threeBet >= 12) {
+    leaks.push(`3-bet muy agresivo (${p.threeBet}%) → 4-bet / defender más`);
+  }
+  if (p.foldToCbetFlopOpp >= 10 && p.foldToCbetFlop >= 56) {
+    leaks.push(`Foldea mucho al C-bet Flop (${p.foldToCbetFlop}%) → c-bet alta frecuencia`);
+  } else if (p.foldToCbetFlopOpp >= 10 && p.foldToCbetFlop <= 32) {
+    leaks.push(`Estación en flop (solo ${p.foldToCbetFlop}% fold a CB) → menos bluffs, más valor`);
+  }
+  if (p.cbetFlopOpp >= 12 && p.cbetTurnOpp >= 6 && p.cbetFlop >= 68 && p.cbetTurn <= 40) {
+    leaks.push(`C-bet flop alta (${p.cbetFlop}%) y frena turn (${p.cbetTurn}%) → float flop + robar turn`);
+  }
+  if (p.donkFlopOpp >= 12 && p.donkFlop >= 22) {
+    leaks.push(`Donkea mucho en flop (${p.donkFlop}%) → rango débil/medio, atacar con raises`);
+  }
+  if (p.sawFlopCount >= 25 && p.wtsd >= 33) {
+    leaks.push(`WTSD alto (${p.wtsd}%) → paga de más, apostar fino por valor`);
+  } else if (p.sawFlopCount >= 25 && p.wtsd <= 22) {
+    leaks.push(`WTSD bajo (${p.wtsd}%) → presionar en turn y river`);
+  }
+  return leaks.slice(0, 4);
+}
+
+function buildPoolAnalysisSummary(rows, heroName, database, totalPlayersInDb, syncedAt) {
+  const minHandsForMda = 50;
+  const maxPlayers = 800;
+  const pctFn = (n, d) => (d > 0 ? Number(((n / d) * 100).toFixed(1)) : 0);
+  const ARCH_LABELS = {
+    REG_TAG: ["Reg TAG", "Sólido y selectivo (VPIP 19–27, brecha baja)"],
+    NIT: ["Nit", "Muy cerrado preflop (VPIP < 19)"],
+    REG_LAG: ["Reg LAG", "Agresivo amplio (VPIP 27–35, PFR ≥ 21)"],
+    REC_PASSIVE: ["Rec Pasivo", "Limper / Calling station (brecha alta VPIP–PFR)"],
+    REC_AGRO: ["Rec Agro", "Loose-agresivo / Maniac (VPIP > 35, PFR alto)"],
+  };
+  const emptyT = () => ({
+    playersCount: 0, hands: 0, vpip: 0, pfr: 0, limp: 0,
+    threeBet: 0, threeBetOpp: 0, fold3Bet: 0, fold3BetOpp: 0,
+    cbetF: 0, cbetFOpp: 0, cbetT: 0, cbetTOpp: 0,
+    foldCbetF: 0, foldCbetFOpp: 0, foldCbetT: 0, foldCbetTOpp: 0,
+    donkF: 0, donkFOpp: 0, sawFlop: 0, wtsd: 0, wsd: 0, wwsf: 0,
+  });
+  const addT = (t, r) => {
+    t.playersCount += 1;
+    t.hands += Number(r.hands || 0);
+    t.vpip += Number(r.vpip_cnt || 0);
+    t.pfr += Number(r.pfr_cnt || 0);
+    t.limp += Number(r.limp_cnt || 0);
+    t.threeBet += Number(r.threebet_cnt || 0);
+    t.threeBetOpp += Number(r.threebet_opp || 0);
+    t.fold3Bet += Number(r.fold_3bet_cnt || 0);
+    t.fold3BetOpp += Number(r.fold_3bet_opp || 0);
+    t.cbetF += Number(r.cbet_f_cnt || 0);
+    t.cbetFOpp += Number(r.cbet_f_opp || 0);
+    t.cbetT += Number(r.cbet_t_cnt || 0);
+    t.cbetTOpp += Number(r.cbet_t_opp || 0);
+    t.foldCbetF += Number(r.fold_cbet_f_cnt || 0);
+    t.foldCbetFOpp += Number(r.fold_cbet_f_opp || 0);
+    t.foldCbetT += Number(r.fold_cbet_t_cnt || 0);
+    t.foldCbetTOpp += Number(r.fold_cbet_t_opp || 0);
+    t.donkF += Number(r.donk_f_cnt || 0);
+    t.donkFOpp += Number(r.donk_f_opp || 0);
+    t.sawFlop += Number(r.saw_flop_cnt || 0);
+    t.wtsd += Number(r.wtsd_cnt || 0);
+    t.wsd += Number(r.wsd_cnt || 0);
+    t.wwsf += Number(r.wwsf_cnt || 0);
+  };
+
+  const overallT = emptyT();
+  const order = ["REG_TAG", "NIT", "REG_LAG", "REC_PASSIVE", "REC_AGRO"];
+  const buckets = new Map(order.map((a) => [a, emptyT()]));
+  const players = [];
+
+  for (const r of rows) {
+    const hands = Number(r.hands || 0);
+    if (hands <= 0) continue;
+    const vpip = pctFn(Number(r.vpip_cnt || 0), hands);
+    const pfr = pctFn(Number(r.pfr_cnt || 0), hands);
+    const limp = pctFn(Number(r.limp_cnt || 0), hands);
+    const threeBetOpp = Number(r.threebet_opp || 0);
+    const threeBet = pctFn(Number(r.threebet_cnt || 0), threeBetOpp);
+    const foldTo3BetOpp = Number(r.fold_3bet_opp || 0);
+    const foldTo3Bet = pctFn(Number(r.fold_3bet_cnt || 0), foldTo3BetOpp);
+    const coldCall = pctFn(Number(r.ccall_cnt || 0), hands);
+    const stealOpp = Number(r.steal_opp || 0);
+    const steal = pctFn(Number(r.steal_cnt || 0), stealOpp);
+    const cbetFlopOpp = Number(r.cbet_f_opp || 0);
+    const cbetFlop = pctFn(Number(r.cbet_f_cnt || 0), cbetFlopOpp);
+    const cbetTurnOpp = Number(r.cbet_t_opp || 0);
+    const cbetTurn = pctFn(Number(r.cbet_t_cnt || 0), cbetTurnOpp);
+    const foldToCbetFlopOpp = Number(r.fold_cbet_f_opp || 0);
+    const foldToCbetFlop = pctFn(Number(r.fold_cbet_f_cnt || 0), foldToCbetFlopOpp);
+    const foldToCbetTurnOpp = Number(r.fold_cbet_t_opp || 0);
+    const foldToCbetTurn = pctFn(Number(r.fold_cbet_t_cnt || 0), foldToCbetTurnOpp);
+    const donkFlopOpp = Number(r.donk_f_opp || 0);
+    const donkFlop = pctFn(Number(r.donk_f_cnt || 0), donkFlopOpp);
+    const sawFlopCount = Number(r.saw_flop_cnt || 0);
+    const showdownCount = Number(r.wtsd_cnt || 0);
+    const wtsd = pctFn(showdownCount, sawFlopCount);
+    const wsd = pctFn(Number(r.wsd_cnt || 0), showdownCount);
+    const wwsf = pctFn(Number(r.wwsf_cnt || 0), sawFlopCount);
+    const bb100 = Number(((Number(r.total_bb_won || 0) / hands) * 100).toFixed(1));
+    const archetype = classifyPoolArchetype({ hands, vpip, pfr, limp });
+
+    if (hands >= minHandsForMda && archetype !== "UNKNOWN") {
+      addT(overallT, r);
+      const bt = buckets.get(archetype);
+      if (bt) addT(bt, r);
+    }
+
+    const pObj = {
+      playerName: r.player_name,
+      hands, vpip, pfr, limp,
+      threeBet, threeBetOpp, foldTo3Bet, foldTo3BetOpp,
+      coldCall, steal, stealOpp,
+      cbetFlop, cbetFlopOpp, cbetTurn, cbetTurnOpp,
+      foldToCbetFlop, foldToCbetFlopOpp, foldToCbetTurn, foldToCbetTurnOpp,
+      donkFlop, donkFlopOpp,
+      wtsd, sawFlopCount, wsd, showdownCount, wwsf, bb100,
+      lastPlayedAt: r.last_played_at ? new Date(r.last_played_at).toISOString() : null,
+      archetype,
+    };
+    pObj.exploits = detectPoolExploits(pObj);
+    players.push(pObj);
+  }
+
+  players.sort((a, b) => b.hands - a.hands);
+
+  const overall = {
+    vpip: pctFn(overallT.vpip, overallT.hands),
+    pfr: pctFn(overallT.pfr, overallT.hands),
+    limp: pctFn(overallT.limp, overallT.hands),
+    threeBet: pctFn(overallT.threeBet, overallT.threeBetOpp),
+    foldTo3Bet: pctFn(overallT.fold3Bet, overallT.fold3BetOpp),
+    cbetFlop: pctFn(overallT.cbetF, overallT.cbetFOpp),
+    cbetTurn: pctFn(overallT.cbetT, overallT.cbetTOpp),
+    foldToCbetFlop: pctFn(overallT.foldCbetF, overallT.foldCbetFOpp),
+    foldToCbetTurn: pctFn(overallT.foldCbetT, overallT.foldCbetTOpp),
+    donkFlop: pctFn(overallT.donkF, overallT.donkFOpp),
+    wtsd: pctFn(overallT.wtsd, overallT.sawFlop),
+    wsd: pctFn(overallT.wsd, overallT.wtsd),
+    wwsf: pctFn(overallT.wwsf, overallT.sawFlop),
+  };
+
+  const archetypes = order
+    .map((arch) => {
+      const t = buckets.get(arch);
+      return {
+        archetype: arch,
+        label: ARCH_LABELS[arch][0],
+        shortDesc: ARCH_LABELS[arch][1],
+        playersCount: t.playersCount,
+        playersPct: pctFn(t.playersCount, overallT.playersCount),
+        handsCount: t.hands,
+        handsPct: pctFn(t.hands, overallT.hands),
+        vpip: pctFn(t.vpip, t.hands),
+        pfr: pctFn(t.pfr, t.hands),
+        limp: pctFn(t.limp, t.hands),
+        threeBet: pctFn(t.threeBet, t.threeBetOpp),
+        foldTo3Bet: pctFn(t.fold3Bet, t.fold3BetOpp),
+        cbetFlop: pctFn(t.cbetF, t.cbetFOpp),
+        cbetTurn: pctFn(t.cbetT, t.cbetTOpp),
+        foldToCbetFlop: pctFn(t.foldCbetF, t.foldCbetFOpp),
+        foldToCbetTurn: pctFn(t.foldCbetT, t.foldCbetTOpp),
+        donkFlop: pctFn(t.donkF, t.donkFOpp),
+        wtsd: pctFn(t.wtsd, t.sawFlop),
+        wsd: pctFn(t.wsd, t.wtsd),
+        wwsf: pctFn(t.wwsf, t.sawFlop),
+      };
+    })
+    .filter((b) => b.playersCount > 0);
+
+  const regCount =
+    (buckets.get("REG_TAG")?.playersCount ?? 0) +
+    (buckets.get("NIT")?.playersCount ?? 0) +
+    (buckets.get("REG_LAG")?.playersCount ?? 0);
+  const recCount =
+    (buckets.get("REC_PASSIVE")?.playersCount ?? 0) +
+    (buckets.get("REC_AGRO")?.playersCount ?? 0);
+  const regSharePct = pctFn(regCount, overallT.playersCount);
+  const recSharePct = pctFn(recCount, overallT.playersCount);
+
+  const byArch = new Map(archetypes.map((a) => [a.archetype, a]));
+  const tag = byArch.get("REG_TAG");
+  const nit = byArch.get("NIT");
+  const recPass = byArch.get("REC_PASSIVE");
+  const recAgro = byArch.get("REC_AGRO");
+  const conclusions = [
+    {
+      id: "pool-composition",
+      category: "POPULATION",
+      title: "Composición real de tus mesas",
+      metricBadge: `${regSharePct}% Regs · ${recSharePct}% Recs`,
+      insight:
+        recSharePct >= 38
+          ? `Tu pool tiene una proporción alta de recreacionales (${recSharePct}% de jugadores con muestra). El grueso de tu winrate viene de maximizar pozos contra Recs.`
+          : `Tu pool tiene mayoría de regulares (${regSharePct}%). La selección de mesa y explotar los desvíos de los TAG/Nits marcan la diferencia.`,
+      actionable: recPass
+        ? `Los Recs Pasivos representan ${recPass.playersPct}% del pool con Limp ${recPass.limp}% y brecha VPIP–PFR de ${(recPass.vpip - recPass.pfr).toFixed(1)} pts.`
+        : "Mantené disciplina de selección de mesa buscando al menos 1 recreacional con posición.",
+      tone: recSharePct >= 38 ? "emerald" : "indigo",
+    },
+  ];
+  if (tag || nit) {
+    const refReg = tag || nit;
+    const f3b = refReg.foldTo3Bet;
+    conclusions.push({
+      id: "pool-3bet",
+      category: "PREFLOP",
+      title: f3b >= 56 ? "Los Regs del pool over-foldean al 3-Bet" : "Defensa del pool frente al 3-Bet",
+      metricBadge: `Fold 3B Regs: ${f3b}%${nit ? ` · Nits: ${nit.foldTo3Bet}%` : ""}`,
+      insight:
+        f3b >= 56
+          ? `Los ${refReg.label} foldean ${f3b}% frente al 3-bet (por encima del equilibrio ~50–55%), mientras que su 3-bet propio es ${refReg.threeBet}%.`
+          : `Los ${refReg.label} defienden activamente el 3-bet (fold ${f3b}%) y 3-betean ${refReg.threeBet}%.`,
+      actionable:
+        f3b >= 56
+          ? "Ampliá tus 3-bets light con blockers (Axs, Kxs, conectores) en IP vs CO/BTN y vs Nits."
+          : "Mantené rangos de 3-bet más lineales por valor y priorizá jugabilidad postflop.",
+      tone: f3b >= 56 ? "emerald" : "sky",
+    });
+  }
+  const cbetDrop = Number((overall.cbetFlop - overall.cbetTurn).toFixed(1));
+  conclusions.push({
+    id: "pool-cbet-turn",
+    category: "POSTFLOP",
+    title: cbetDrop >= 18 ? "Fuerte freno en Turn tras C-Bet Flop" : "Frecuencia de C-Bet y defensa postflop",
+    metricBadge: `CB Flop ${overall.cbetFlop}% → Turn ${overall.cbetTurn}%`,
+    insight: `El pool c-betea ${overall.cbetFlop}% en flop pero cae a ${overall.cbetTurn}% en turn (caída de ${cbetDrop} pts). Además el fold a C-Bet Flop global es ${overall.foldToCbetFlop}%${recPass ? ` (Recs Pasivos: ${recPass.foldToCbetFlop}%)` : ""}.`,
+    actionable:
+      cbetDrop >= 18
+        ? "Flotá un poco más amplio en flop IP contra regs que abusan de CB flop y atacá con probe/stab cuando checkean turn."
+        : "Ajustá tu frecuencia de c-bet según rival: alta contra regs/nits que over-foldean, selectiva por valor contra estaciones.",
+    tone: "amber",
+  });
+  if (recPass) {
+    conclusions.push({
+      id: "pool-showdown",
+      category: "SHOWDOWN",
+      title: "Comportamiento al Showdown (Recs vs Regs)",
+      metricBadge: `WTSD Rec: ${recPass.wtsd}% · W$SD: ${recPass.wsd}%`,
+      insight: `Los Recs Pasivos llegan al showdown ${recPass.wtsd}% de las veces ganando solo ${recPass.wsd}%${tag ? ` (vs Regs TAG: WTSD ${tag.wtsd}% · W$SD ${tag.wsd}%)` : ""}.${recAgro ? ` Los Recs Agro suben a WTSD ${recAgro.wtsd}% con Donk Flop ${recAgro.donkFlop}%.` : ""}`,
+      actionable:
+        recPass.wtsd >= 30
+          ? "Contra Recs Pasivos: eliminá bluffs puros sin equity en river y apostá por valor mucho más fino (top pairs medios / 2nd pair fuertes)."
+          : "Respetá la resistencia en river y elegí bien tus combos de bluff con blockers clave.",
+      tone: "sky",
+    });
+  }
+
+  return {
+    version: 1,
+    source: "SUPABASE_CLOUD",
+    heroName,
+    databaseName: database,
+    minHandsForMda,
+    totalPlayersInDb,
+    analyzedPlayersCount: overallT.playersCount,
+    analyzedHandsCount: overallT.hands,
+    regSharePct,
+    recSharePct,
+    overall,
+    archetypes,
+    conclusions,
+    players: players.slice(0, maxPlayers),
+    syncedAt,
+  };
+}
+
 async function upsertSnapshotsToSupabase(rows) {
   const headers = {
     apikey: supabaseSecretKey,
@@ -1056,6 +1351,70 @@ async function syncOnce() {
       total_hands: Number(meta.total_hands || 0),
       last_hand_at: liveMeta.lastHandAt,
       summary: recentSessionsSummary,
+      synced_at: syncedAt,
+    });
+
+    // Sincronizar también el análisis del Pool y perfiles de jugadores (>= 50 manos)
+    const totalPlayersRes = await client.query(
+      `SELECT COUNT(DISTINCT id_player) AS total_players FROM cash_hand_player_statistics WHERE id_player <> $1`,
+      [hero.id_player]
+    );
+    const totalPlayersInDb = Number(totalPlayersRes.rows[0]?.total_players || 0);
+    const poolPlayersRes = await client.query(
+      `
+      SELECT
+        p.player_name,
+        COUNT(s.id_hand) AS hands,
+        SUM(CASE WHEN s.flg_vpip THEN 1 ELSE 0 END) AS vpip_cnt,
+        SUM(CASE WHEN s.cnt_p_raise > 0 THEN 1 ELSE 0 END) AS pfr_cnt,
+        SUM(CASE WHEN s.flg_p_limp THEN 1 ELSE 0 END) AS limp_cnt,
+        SUM(CASE WHEN s.flg_p_3bet THEN 1 ELSE 0 END) AS threebet_cnt,
+        SUM(CASE WHEN s.flg_p_3bet_opp THEN 1 ELSE 0 END) AS threebet_opp,
+        SUM(CASE WHEN s.flg_p_first_raise AND s.flg_p_3bet_def_opp AND s.enum_p_3bet_action = 'F' THEN 1 ELSE 0 END) AS fold_3bet_cnt,
+        SUM(CASE WHEN s.flg_p_first_raise AND s.flg_p_3bet_def_opp THEN 1 ELSE 0 END) AS fold_3bet_opp,
+        SUM(CASE WHEN s.flg_p_ccall THEN 1 ELSE 0 END) AS ccall_cnt,
+        SUM(CASE WHEN s.flg_steal_att THEN 1 ELSE 0 END) AS steal_cnt,
+        SUM(CASE WHEN s.flg_steal_opp THEN 1 ELSE 0 END) AS steal_opp,
+        SUM(CASE WHEN s.flg_f_cbet THEN 1 ELSE 0 END) AS cbet_f_cnt,
+        SUM(CASE WHEN s.flg_f_cbet_opp THEN 1 ELSE 0 END) AS cbet_f_opp,
+        SUM(CASE WHEN s.flg_t_cbet THEN 1 ELSE 0 END) AS cbet_t_cnt,
+        SUM(CASE WHEN s.flg_t_cbet_opp THEN 1 ELSE 0 END) AS cbet_t_opp,
+        SUM(CASE WHEN s.flg_f_cbet_def_opp AND s.enum_f_cbet_action = 'F' THEN 1 ELSE 0 END) AS fold_cbet_f_cnt,
+        SUM(CASE WHEN s.flg_f_cbet_def_opp THEN 1 ELSE 0 END) AS fold_cbet_f_opp,
+        SUM(CASE WHEN s.flg_t_cbet_def_opp AND s.enum_t_cbet_action = 'F' THEN 1 ELSE 0 END) AS fold_cbet_t_cnt,
+        SUM(CASE WHEN s.flg_t_cbet_def_opp THEN 1 ELSE 0 END) AS fold_cbet_t_opp,
+        SUM(CASE WHEN s.flg_f_donk THEN 1 ELSE 0 END) AS donk_f_cnt,
+        SUM(CASE WHEN s.flg_f_donk_opp THEN 1 ELSE 0 END) AS donk_f_opp,
+        SUM(CASE WHEN s.flg_f_saw THEN 1 ELSE 0 END) AS saw_flop_cnt,
+        SUM(CASE WHEN s.flg_showdown THEN 1 ELSE 0 END) AS wtsd_cnt,
+        SUM(CASE WHEN s.flg_showdown AND s.flg_won_hand THEN 1 ELSE 0 END) AS wsd_cnt,
+        SUM(CASE WHEN s.flg_f_saw AND s.flg_won_hand THEN 1 ELSE 0 END) AS wwsf_cnt,
+        SUM(CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END) AS total_bb_won,
+        (MAX(s.date_played) AT TIME ZONE 'UTC') AS last_played_at
+      FROM cash_hand_player_statistics s
+      JOIN player p ON p.id_player = s.id_player
+      LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
+      WHERE s.id_player <> $1
+      GROUP BY p.id_player, p.player_name
+      HAVING COUNT(s.id_hand) >= 50
+      ORDER BY hands DESC;
+      `,
+      [hero.id_player]
+    );
+    const poolSummary = buildPoolAnalysisSummary(
+      poolPlayersRes.rows,
+      hero.player_name,
+      pgConfig.database,
+      totalPlayersInDb,
+      syncedAt
+    );
+    snapshots.push({
+      player_name: hero.player_name,
+      preset: "POOL_ANALYSIS",
+      database_name: pgConfig.database,
+      total_hands: Number(meta.total_hands || 0),
+      last_hand_at: liveMeta.lastHandAt,
+      summary: poolSummary,
       synced_at: syncedAt,
     });
 

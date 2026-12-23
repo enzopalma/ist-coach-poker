@@ -186,8 +186,8 @@ function StationIllustration({
       );
     }
 
-    case "hand-lab": {
-      // Featured: Architectural drafting reticle framing two fanning poker cards
+    case "pool": {
+      // Featured: Architectural radar reticle framing three pool player nodes
       return (
         <svg viewBox="0 0 56 52" className="h-12 w-12 shrink-0" aria-hidden="true">
           {/* Corner drafting brackets */}
@@ -198,84 +198,71 @@ function StationIllustration({
             <path d="M 43 45 L 50 45 L 50 38" />
           </g>
 
-          {/* Back card */}
-          <motion.g
+          {/* Subtle radar ring */}
+          <motion.circle
+            cx="28"
+            cy="26"
+            r="14"
+            fill="none"
+            stroke="#d4943a"
+            strokeWidth="0.9"
+            strokeDasharray="2 3"
             initial={false}
             animate={{
-              rotate: hovered ? -12 : -5,
-              x: hovered ? -2.5 : 0,
+              scale: hovered ? 1.07 : 1,
+              strokeOpacity: hovered ? 0.55 : 0.22,
             }}
+            transition={{ duration: 0.45, ease: "easeOut" }}
+            style={{ transformOrigin: "28px 26px" }}
+          />
+
+          {/* Left side player */}
+          <motion.g
+            initial={false}
+            animate={{ x: hovered ? -1.5 : 0, opacity: hovered ? 0.9 : 0.6 }}
             transition={{ type: "spring", stiffness: 260, damping: 24 }}
-            style={{ transformOrigin: "26px 34px" }}
           >
-            <rect
-              x="16"
-              y="12"
-              width="17"
-              height="24"
-              rx="2.5"
-              fill="#151b23"
+            <circle cx="17.5" cy="22.5" r="3.2" fill="#151b23" stroke="#ece7dd" strokeWidth="1.15" />
+            <path
+              d="M 12.2 33.5 C 12.8 29.8, 15 28, 17.5 28 C 20 28, 22.2 29.8, 22.8 33.5"
+              fill="none"
               stroke="#ece7dd"
-              strokeOpacity="0.45"
-              strokeWidth="1.2"
+              strokeWidth="1.15"
+              strokeLinecap="round"
             />
-            <text
-              x="20"
-              y="21"
-              fill="#ece7dd"
-              fillOpacity="0.65"
-              fontSize="7"
-              fontFamily="var(--font-mono), monospace"
-              fontWeight="600"
-            >
-              A
-            </text>
           </motion.g>
 
-          {/* Front card */}
+          {/* Right side player */}
           <motion.g
             initial={false}
-            animate={{
-              rotate: hovered ? 10 : 4,
-              x: hovered ? 2.5 : 0,
-            }}
+            animate={{ x: hovered ? 1.5 : 0, opacity: hovered ? 0.9 : 0.6 }}
             transition={{ type: "spring", stiffness: 260, damping: 24 }}
-            style={{ transformOrigin: "30px 34px" }}
           >
-            <rect
-              x="23"
-              y="14"
-              width="17"
-              height="24"
-              rx="2.5"
+            <circle cx="38.5" cy="22.5" r="3.2" fill="#151b23" stroke="#ece7dd" strokeWidth="1.15" />
+            <path
+              d="M 33.2 33.5 C 33.8 29.8, 36 28, 38.5 28 C 41 28, 43.2 29.8, 43.8 33.5"
+              fill="none"
+              stroke="#ece7dd"
+              strokeWidth="1.15"
+              strokeLinecap="round"
+            />
+          </motion.g>
+
+          {/* Center featured player silhouette */}
+          <motion.g
+            initial={false}
+            animate={{ y: hovered ? -1.2 : 0 }}
+            transition={{ type: "spring", stiffness: 260, damping: 24 }}
+          >
+            <circle cx="28" cy="20" r="4.3" fill="#1b232e" stroke="#d4943a" strokeWidth="1.4" />
+            <path
+              d="M 20.5 35.5 C 21.3 30.2, 24.3 27.6, 28 27.6 C 31.7 27.6, 34.7 30.2, 35.5 35.5"
               fill="#1b232e"
               stroke="#d4943a"
-              strokeOpacity="0.88"
-              strokeWidth="1.35"
-            />
-            {/* Minimalist geometric spade mark */}
-            <path
-              d="M 31.5 21.5 C 31.5 21.5, 27.5 25.5, 27.5 28 C 27.5 29.4, 28.7 30.2, 30 30.2 C 30.6 30.2, 31.1 29.9, 31.5 29.4 C 31.9 29.9, 32.4 30.2, 33 30.2 C 34.3 30.2, 35.5 29.4, 35.5 28 C 35.5 25.5, 31.5 21.5, 31.5 21.5 Z M 30.6 30.3 L 30.2 32.6 L 32.8 32.6 L 32.4 30.3 Z"
-              fill="#d4943a"
+              strokeWidth="1.4"
+              strokeLinecap="round"
             />
           </motion.g>
-
-          {/* Analytical copper horizontal scan hairline */}
-          <motion.line
-            x1="11"
-            y1="26"
-            x2="45"
-            y2="26"
-            stroke="#d4943a"
-            strokeWidth="1"
-            strokeDasharray="2 2"
-            initial={false}
-            animate={{
-              y: hovered ? 7 : -7,
-              opacity: hovered ? 0.85 : 0.28,
-            }}
-            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-          />
         </svg>
       );
     }

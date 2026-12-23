@@ -11,6 +11,7 @@ import {
 import { fetchCloudPresets, fetchCloudSnapshot, isSupabaseConfigured } from "@/lib/supabaseRest";
 import { isPt4OwnerEmail, requireAuthenticatedUser } from "@/lib/supabase/authGuard";
 import { DetectedPt4Session } from "@/lib/pt4SessionDetector";
+import { PoolAnalysisPayload } from "@/lib/poolAnalytics";
 
 export const dynamic = "force-dynamic";
 
@@ -546,6 +547,34 @@ export async function GET(req: NextRequest) {
           days: sessionsRow.summary.days ?? 30,
           gapMinutes: sessionsRow.summary.gapMinutes ?? 30,
           sessions: sessionsRow.summary.sessions,
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (action === "pool_analysis") {
+      const poolRow = await fetchCloudSnapshot<PoolAnalysisPayload>("POOL_ANALYSIS", player);
+      if (!poolRow || !poolRow.summary || !Array.isArray(poolRow.summary.players)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            notFound: true,
+            error:
+              "Todavía no se sincronizó el análisis del Pool en la nube. Ejecutá Sincronizar-Nube-PT4.bat en tu PC con PT4 para subirlo.",
+          },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          ok: true,
+          pool: {
+            ...poolRow.summary,
+            source: "SUPABASE_CLOUD",
+            databaseName: poolRow.database_name || poolRow.summary.databaseName,
+            syncedAt: poolRow.synced_at,
+          },
         },
         { headers: NO_STORE_HEADERS }
       );

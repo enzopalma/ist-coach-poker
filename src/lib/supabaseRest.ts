@@ -38,7 +38,7 @@ function buildHeaders(secretKey: string): Record<string, string> {
 }
 
 export async function fetchCloudSnapshot<T = Pt4DatabaseSummary>(
-  preset: SampleFilterPreset | "DAILY_BUCKETS" | "RECENT_SESSIONS",
+  preset: SampleFilterPreset | "DAILY_BUCKETS" | "RECENT_SESSIONS" | "POOL_ANALYSIS",
   playerName?: string
 ): Promise<CloudSnapshotRow<T> | null> {
   const { url, secretKey } = getSupabaseConfig();

@@ -1,7 +1,7 @@
 export type StationId =
   | "session"
   | "cooldown"
-  | "hand-lab"
+  | "pool"
   | "leaks"
   | "preflop"
   | "study";
@@ -79,10 +79,10 @@ export const STATIONS: StationConfig[] = [
     entranceDelay: 0.72,
   },
   {
-    id: "hand-lab",
+    id: "pool",
     code: "IST · 03",
-    title: "Laboratorio de Manos",
-    subtitle: "Eje central de revisión, líneas y lectura de spots",
+    title: "Pool & Jugadores",
+    subtitle: "Radiografía del pool, perfiles de rivales y notas",
     shore: "center",
     shoreLabel: "Eje Principal · Bósforo",
     featured: true,
@@ -155,9 +155,9 @@ export const FLOW_CONNECTIONS: FlowConnection[] = [
     pulseDelay: 0,
   },
   {
-    id: "session-handlab",
+    id: "session-pool",
     from: "session",
-    to: "hand-lab",
+    to: "pool",
     path: "M 185 174 C 300 132, 378 134, 500 159",
     pulseDuration: 11,
     pulseDelay: 1.4,
@@ -171,8 +171,8 @@ export const FLOW_CONNECTIONS: FlowConnection[] = [
     pulseDelay: 2.2,
   },
   {
-    id: "handlab-leaks",
-    from: "hand-lab",
+    id: "pool-leaks",
+    from: "pool",
     to: "leaks",
     path: "M 500 159 C 500 220, 500 280, 500 339",
     primary: true,
@@ -180,8 +180,8 @@ export const FLOW_CONNECTIONS: FlowConnection[] = [
     pulseDelay: 0.6,
   },
   {
-    id: "handlab-preflop",
-    from: "hand-lab",
+    id: "pool-preflop",
+    from: "pool",
     to: "preflop",
     path: "M 500 159 C 622 134, 700 132, 815 174",
     pulseDuration: 11.5,
