@@ -155,13 +155,17 @@ export function formatTickerEntryForCopy(entry: PlayerNoteEntry): string {
   if (entry.spot && entry.spot !== "NONE") {
     parts.push(`[${HAND_SPOT_META[entry.spot]?.label ?? entry.spot}]`);
   }
-  if (entry.stackBb) {
-    parts.push(`${entry.stackBb}bb`);
-  }
   if (entry.heroPosition && entry.position) {
-    parts.push(`${entry.heroPosition}(H) vs ${entry.position}(V)`);
-  } else if (entry.position) {
-    parts.push(`${entry.position}${entry.ipOop ? ` ${entry.ipOop}` : ""}`);
+    const hStack = entry.heroStackBb ?? entry.stackBb;
+    const vStack = entry.villainStackBb ?? entry.stackBb;
+    const hPart = hStack ? `${entry.heroPosition}(${hStack}bb)` : `${entry.heroPosition}(H)`;
+    const vPart = vStack ? `${entry.position}(${vStack}bb)` : `${entry.position}(V)`;
+    parts.push(`${hPart} vs ${vPart}`);
+  } else {
+    if (entry.stackBb) parts.push(`${entry.stackBb}bb`);
+    if (entry.position) {
+      parts.push(`${entry.position}${entry.ipOop ? ` ${entry.ipOop}` : ""}`);
+    }
   }
   if (entry.board) parts.push(`Board: ${entry.board}`);
   if (entry.hand) parts.push(`Mano: ${entry.hand}`);
@@ -226,7 +230,8 @@ export default function HandTickerComposer({
   onDeleteEntry,
 }: HandTickerComposerProps) {
   const [spot, setSpot] = useState<HandSpotType>("SRP");
-  const [stackBb, setStackBb] = useState<string>("100");
+  const [heroStackBb, setHeroStackBb] = useState<string>("100");
+  const [villainStackBb, setVillainStackBb] = useState<string>("100");
   const [heroPos, setHeroPos] = useState<VillainPosition>("BB");
   const [villainPos, setVillainPos] = useState<VillainPosition>("BTN");
   const [board, setBoard] = useState<string>("");
@@ -366,11 +371,17 @@ export default function HandTickerComposer({
 
   function handleSaveHand() {
     if (!canSave) return;
-    const parsedStack = Number(stackBb.replace(",", "."));
-    const resolvedStack =
-      !Number.isNaN(parsedStack) && parsedStack > 0
-        ? Number(parsedStack.toFixed(1))
+    const parsedHeroStack = Number(heroStackBb.replace(",", "."));
+    const resolvedHeroStack =
+      !Number.isNaN(parsedHeroStack) && parsedHeroStack > 0
+        ? Number(parsedHeroStack.toFixed(1))
         : 100;
+    const parsedVillainStack = Number(villainStackBb.replace(",", "."));
+    const resolvedVillainStack =
+      !Number.isNaN(parsedVillainStack) && parsedVillainStack > 0
+        ? Number(parsedVillainStack.toFixed(1))
+        : 100;
+    const effectiveStack = Math.min(resolvedHeroStack, resolvedVillainStack);
 
     const summaryText =
       formatStreetsSummary(streets) ||
@@ -382,7 +393,9 @@ export default function HandTickerComposer({
       category: villainHand.trim() ? "SHOWDOWN" : "GENERAL",
       text: summaryText,
       spot,
-      stackBb: resolvedStack,
+      stackBb: effectiveStack,
+      heroStackBb: resolvedHeroStack,
+      villainStackBb: resolvedVillainStack,
       heroPosition: heroPos,
       position: villainPos,
       ipOop: postflopFirst === "V" ? "OOP" : "IP",
@@ -399,7 +412,16 @@ export default function HandTickerComposer({
     setEditingEntryId(entry.id);
     setEditingCreatedAt(entry.createdAt);
     setSpot(entry.spot && entry.spot !== "NONE" ? entry.spot : "SRP");
-    setStackBb(entry.stackBb ? String(entry.stackBb) : "100");
+    setHeroStackBb(
+      entry.heroStackBb ? String(entry.heroStackBb) : entry.stackBb ? String(entry.stackBb) : "100"
+    );
+    setVillainStackBb(
+      entry.villainStackBb
+        ? String(entry.villainStackBb)
+        : entry.stackBb
+        ? String(entry.stackBb)
+        : "100"
+    );
     const nextHero = entry.heroPosition ?? (entry.position === "BB" ? "BTN" : "BB");
     const nextVillain = entry.position ?? (nextHero === "BTN" ? "BB" : "BTN");
     setHeroPos(nextHero);
@@ -489,8 +511,8 @@ export default function HandTickerComposer({
 
       {/* ================= REGISTRADOR SECUENCIAL TIPO GTO WIZARD ================= */}
       <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-3.5">
-        {/* Fila 1: Spot · Stack · Posiciones · Board (con referencia de palos) · Mano V */}
-        <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-start">
+        {/* Fila 1: Spot · Hero (Pos + Stack) · Villano (Pos + Stack) · Board (con referencia de palos) */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
           {/* Spot */}
           <div className="sm:col-span-2">
             <label className="text-[10px] text-slate-400 font-medium block mb-1">Spot</label>
@@ -507,63 +529,76 @@ export default function HandTickerComposer({
             </select>
           </div>
 
-          {/* Stack efectivo */}
-          <div className="sm:col-span-2">
-            <label className="text-[10px] text-slate-400 font-medium block mb-1">Stack</label>
-            <div className="relative">
-              <input
-                type="number"
-                min={5}
-                max={1000}
-                step="1"
-                value={stackBb}
-                onChange={(e) => setStackBb(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 focus:border-[#d4943a]/70 rounded-lg pl-2.5 pr-7 py-1.5 text-xs font-mono font-bold text-white focus:outline-none"
-              />
-              <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-500">
-                bb
-              </span>
+          {/* Hero: Posición + Stack */}
+          <div className="sm:col-span-3">
+            <label className="text-[10px] text-sky-400 font-medium block mb-1">
+              Hero {postflopFirst === "H" ? "(OOP)" : "(IP)"} · Stack
+            </label>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={heroPos}
+                onChange={(e) => handleSelectHeroPos(e.target.value as VillainPosition)}
+                className="w-[68px] shrink-0 bg-slate-900 border border-sky-500/35 focus:border-sky-400 rounded-lg px-1.5 py-1.5 text-xs font-mono font-bold text-sky-200 focus:outline-none"
+              >
+                {VILLAIN_POSITIONS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type="number"
+                  min={5}
+                  max={1000}
+                  step="1"
+                  value={heroStackBb}
+                  onChange={(e) => setHeroStackBb(e.target.value)}
+                  className="w-full bg-slate-900 border border-sky-500/35 focus:border-sky-400 rounded-lg pl-2 pr-6 py-1.5 text-xs font-mono font-bold text-sky-100 focus:outline-none"
+                />
+                <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-sky-400/70">
+                  bb
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* Posición Hero */}
-          <div className="sm:col-span-2">
-            <label className="text-[10px] text-sky-400 font-medium block mb-1">
-              Hero {postflopFirst === "H" ? "(OOP)" : "(IP)"}
-            </label>
-            <select
-              value={heroPos}
-              onChange={(e) => handleSelectHeroPos(e.target.value as VillainPosition)}
-              className="w-full bg-slate-900 border border-sky-500/35 focus:border-sky-400 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-sky-200 focus:outline-none"
-            >
-              {VILLAIN_POSITIONS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Posición Villano */}
-          <div className="sm:col-span-2">
+          {/* Villano: Posición + Stack */}
+          <div className="sm:col-span-3">
             <label className="text-[10px] text-amber-400 font-medium block mb-1">
-              Villano {postflopFirst === "V" ? "(OOP)" : "(IP)"}
+              Villano {postflopFirst === "V" ? "(OOP)" : "(IP)"} · Stack
             </label>
-            <select
-              value={villainPos}
-              onChange={(e) => handleSelectVillainPos(e.target.value as VillainPosition)}
-              className="w-full bg-slate-900 border border-amber-500/35 focus:border-amber-400 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-amber-200 focus:outline-none"
-            >
-              {VILLAIN_POSITIONS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={villainPos}
+                onChange={(e) => handleSelectVillainPos(e.target.value as VillainPosition)}
+                className="w-[68px] shrink-0 bg-slate-900 border border-amber-500/35 focus:border-amber-400 rounded-lg px-1.5 py-1.5 text-xs font-mono font-bold text-amber-200 focus:outline-none"
+              >
+                {VILLAIN_POSITIONS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type="number"
+                  min={5}
+                  max={1000}
+                  step="1"
+                  value={villainStackBb}
+                  onChange={(e) => setVillainStackBb(e.target.value)}
+                  className="w-full bg-slate-900 border border-amber-500/35 focus:border-amber-400 rounded-lg pl-2 pr-6 py-1.5 text-xs font-mono font-bold text-amber-100 focus:outline-none"
+                />
+                <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-amber-400/70">
+                  bb
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Board con referencia de palos s/h/d/c */}
-          <div className="col-span-2 sm:col-span-4 space-y-1">
+          <div className="sm:col-span-4 space-y-1">
             <div className="flex items-center justify-between gap-1">
               <label className="text-[10px] text-slate-400 font-medium">Board</label>
               <div className="flex items-center gap-1.5 text-[10px] font-mono">
@@ -969,13 +1004,14 @@ export default function HandTickerComposer({
               >
                 {HAND_SPOT_META[spot].label}
               </span>
-              <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                {stackBb || "100"}bb
-              </span>
               <span className="text-[10px] font-mono shrink-0">
-                <span className="text-sky-300">{heroPos}</span>
-                <span className="text-slate-600">v</span>
-                <span className="text-amber-300">{villainPos}</span>
+                <span className="text-sky-300">
+                  {heroPos}({heroStackBb || "100"}bb)
+                </span>
+                <span className="text-slate-600 mx-1">v</span>
+                <span className="text-amber-300">
+                  {villainPos}({villainStackBb || "100"}bb)
+                </span>
               </span>
               {board.trim() && (
                 <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[11px] shrink-0">
@@ -1053,25 +1089,37 @@ export default function HandTickerComposer({
                   {spotMeta.label}
                 </span>
 
-                {/* Stack */}
-                {entry.stackBb && (
-                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                    {entry.stackBb}bb
-                  </span>
-                )}
-
-                {/* Posiciones */}
+                {/* Posiciones + Stacks de Hero y Villano */}
                 {entry.heroPosition && entry.position ? (
                   <span className="text-[10px] font-mono shrink-0">
-                    <span className="text-sky-300 font-semibold">{entry.heroPosition}</span>
-                    <span className="text-slate-600 mx-0.5">v</span>
-                    <span className="text-amber-300 font-semibold">{entry.position}</span>
+                    <span className="text-sky-300 font-semibold">
+                      {entry.heroPosition}
+                      {(entry.heroStackBb ?? entry.stackBb)
+                        ? `(${entry.heroStackBb ?? entry.stackBb}bb)`
+                        : ""}
+                    </span>
+                    <span className="text-slate-600 mx-1">v</span>
+                    <span className="text-amber-300 font-semibold">
+                      {entry.position}
+                      {(entry.villainStackBb ?? entry.stackBb)
+                        ? `(${entry.villainStackBb ?? entry.stackBb}bb)`
+                        : ""}
+                    </span>
                   </span>
-                ) : entry.position ? (
-                  <span className="text-[10px] font-mono text-amber-300 shrink-0">
-                    {entry.position}
-                  </span>
-                ) : null}
+                ) : (
+                  <>
+                    {entry.stackBb && (
+                      <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                        {entry.stackBb}bb
+                      </span>
+                    )}
+                    {entry.position && (
+                      <span className="text-[10px] font-mono text-amber-300 shrink-0">
+                        {entry.position}
+                      </span>
+                    )}
+                  </>
+                )}
 
                 {/* Board */}
                 {entry.board && (

@@ -152,6 +152,16 @@ export async function PUT(req: NextRequest) {
               ...(typeof e.stackBb === "number" && !Number.isNaN(e.stackBb) && e.stackBb > 0
                 ? { stackBb: Number(e.stackBb.toFixed(1)) }
                 : {}),
+              ...(typeof e.heroStackBb === "number" &&
+              !Number.isNaN(e.heroStackBb) &&
+              e.heroStackBb > 0
+                ? { heroStackBb: Number(e.heroStackBb.toFixed(1)) }
+                : {}),
+              ...(typeof e.villainStackBb === "number" &&
+              !Number.isNaN(e.villainStackBb) &&
+              e.villainStackBb > 0
+                ? { villainStackBb: Number(e.villainStackBb.toFixed(1)) }
+                : {}),
               ...(e.position ? { position: e.position } : {}),
               ...(e.heroPosition ? { heroPosition: e.heroPosition } : {}),
               ...(e.ipOop ? { ipOop: e.ipOop } : {}),

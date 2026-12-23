@@ -62,6 +62,8 @@ export interface PlayerNoteEntry {
   text: string;
   spot?: HandSpotType;
   stackBb?: number;
+  heroStackBb?: number;
+  villainStackBb?: number;
   position?: VillainPosition;
   heroPosition?: VillainPosition;
   ipOop?: "IP" | "OOP";
