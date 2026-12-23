@@ -7,14 +7,12 @@ import {
   Cloud,
   Copy,
   Database,
-  Edit2,
   Filter,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
   StickyNote,
-  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -22,9 +20,6 @@ import {
   ARCHETYPE_META,
   COLOR_TAG_META,
   HAND_SPOT_META,
-  HAND_TAG_META,
-  HandSpotType,
-  HandVerdictTag,
   PlayerArchetype,
   PlayerColorTag,
   PlayerNoteEntry,
@@ -33,6 +28,10 @@ import {
   PoolPlayerStat,
   normalizePlayerKey,
 } from "@/lib/poolAnalytics";
+import HandTickerComposer, {
+  formatTickerEntryForCopy,
+  renderCardsFourColor,
+} from "@/components/HandTickerComposer";
 
 interface PoolPlayersHubProps {
   dataMode: "AUTO" | "LOCAL" | "CLOUD";
@@ -40,76 +39,6 @@ interface PoolPlayersHubProps {
 }
 
 const LOCAL_NOTES_BACKUP_KEY = "ist-coach-player-notes-v1";
-
-const HAND_SPOT_ORDER: HandSpotType[] = [
-  "SRP",
-  "3BP",
-  "ROLL",
-  "4BP",
-  "BWB",
-  "LIMP",
-  "NONE",
-];
-
-const HAND_TAG_ORDER: HandVerdictTag[] = [
-  "BLUFF",
-  "VALUE",
-  "CALL_LIGHT",
-  "SLOWPLAY",
-  "OVERFOLD",
-  "DONK",
-  "AGRO",
-];
-
-const SUIT_META: Record<string, { symbol: string; className: string }> = {
-  s: { symbol: "♠", className: "text-slate-100" },
-  h: { symbol: "♥", className: "text-rose-400" },
-  d: { symbol: "♦", className: "text-sky-400" },
-  c: { symbol: "♣", className: "text-emerald-400" },
-};
-
-/**
- * Renderiza cartas exactas con palos en 4 colores (ej. "As4d" -> A♠4♦, "Ks7d2c" -> K♠7♦2♣).
- * Si no es formato carta+palo (ej. "A4s", "KJo", "K82r"), lo muestra en monospace limpio.
- */
-function renderPokerTokens(raw: string): React.ReactNode {
-  const cleaned = raw.trim().replace(/\s+/g, "");
-  if (/^([AKQJT2-9][shdc]){2,5}$/i.test(cleaned)) {
-    const cards: Array<{ rank: string; suit: string }> = [];
-    for (let i = 0; i < cleaned.length; i += 2) {
-      cards.push({
-        rank: cleaned[i].toUpperCase(),
-        suit: cleaned[i + 1].toLowerCase(),
-      });
-    }
-    return (
-      <span className="inline-flex items-center gap-0.5 font-mono font-bold tracking-tight">
-        {cards.map((c, idx) => {
-          const suit = SUIT_META[c.suit];
-          return (
-            <span key={idx} className={suit.className}>
-              {c.rank}
-              {suit.symbol}
-            </span>
-          );
-        })}
-      </span>
-    );
-  }
-  return <span className="font-mono font-bold tracking-tight">{raw.trim()}</span>;
-}
-
-function formatEntryForCopy(entry: PlayerNoteEntry): string {
-  const parts: string[] = [];
-  if (entry.spot && entry.spot !== "NONE") {
-    parts.push(`[${HAND_SPOT_META[entry.spot]?.label ?? entry.spot}]`);
-  }
-  if (entry.hand) parts.push(entry.hand);
-  if (entry.board) parts.push(`(${entry.board})`);
-  if (entry.text) parts.push(parts.length > 0 ? `· ${entry.text}` : entry.text);
-  if (entry.tag) parts.push(`[${HAND_TAG_META[entry.tag]?.label ?? entry.tag}]`);
-  return parts.join(" ");
-}
 
 const COLOR_ORDER: PlayerColorTag[] = [
   "NONE",
@@ -167,23 +96,9 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
   const [sortBy, setSortBy] = useState<"HANDS" | "RECENT" | "VPIP" | "F3B" | "WTSD">("HANDS");
   const [visibleLimit, setVisibleLimit] = useState<number>(60);
 
-  // Selected player detail & 1-line hand ticker state
+  // Selected player detail
   const [selectedPlayerName, setSelectedPlayerName] = useState<string | null>(null);
   const [summaryDraft, setSummaryDraft] = useState<string>("");
-  const [spotDraft, setSpotDraft] = useState<HandSpotType>("SRP");
-  const [handDraft, setHandDraft] = useState<string>("");
-  const [boardDraft, setBoardDraft] = useState<string>("");
-  const [noteTextDraft, setNoteTextDraft] = useState<string>("");
-  const [tagDraft, setTagDraft] = useState<HandVerdictTag | null>(null);
-  const [tickerSpotFilter, setTickerSpotFilter] = useState<HandSpotType | "ALL">("ALL");
-  const [expandedEntryId, setExpandedEntryId] = useState<string | null>(null);
-
-  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
-  const [editSpot, setEditSpot] = useState<HandSpotType>("SRP");
-  const [editHand, setEditHand] = useState<string>("");
-  const [editBoard, setEditBoard] = useState<string>("");
-  const [editingEntryText, setEditingEntryText] = useState<string>("");
-  const [editTag, setEditTag] = useState<HandVerdictTag | null>(null);
   const [copiedFeedback, setCopiedFeedback] = useState<string | null>(null);
 
   const fetchPool = useCallback(async () => {
@@ -483,10 +398,6 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
 
   useEffect(() => {
     setSummaryDraft(selectedNote?.summary ?? "");
-    setEditingEntryId(null);
-    setEditingEntryText("");
-    setExpandedEntryId(null);
-    setTickerSpotFilter("ALL");
   }, [selectedPlayerName, selectedNote?.summary]);
 
   function handleChangeColor(colorTag: PlayerColorTag) {
@@ -509,35 +420,17 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
     });
   }
 
-  function handleAddNoteEntry(e?: React.FormEvent) {
-    if (e) e.preventDefault();
+  function handleSaveHandEntry(entry: PlayerNoteEntry, isEdit: boolean) {
     if (!selectedNote) return;
-    const text = noteTextDraft.trim();
-    const hand = handDraft.trim();
-    const board = boardDraft.trim();
-    if (!text && !hand) return;
-
-    const entry: PlayerNoteEntry = {
-      id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: new Date().toISOString(),
-      category: hand ? "SHOWDOWN" : "GENERAL",
-      text: text || (board ? `Board ${board}` : "Mano registrada"),
-      spot: spotDraft,
-      ...(hand ? { hand } : {}),
-      ...(board ? { board } : {}),
-      ...(tagDraft ? { tag: tagDraft } : {}),
-    };
-
+    const nextEntries = isEdit
+      ? selectedNote.entries.map((it) => (it.id === entry.id ? entry : it))
+      : [entry, ...selectedNote.entries];
     void savePlayerNoteRecord({
       ...selectedNote,
       summary: summaryDraft.trim(),
-      entries: [entry, ...selectedNote.entries],
+      entries: nextEntries,
       updatedAt: new Date().toISOString(),
     });
-    setHandDraft("");
-    setBoardDraft("");
-    setNoteTextDraft("");
-    setTagDraft(null);
   }
 
   function handleDeleteEntry(entryId: string) {
@@ -549,46 +442,6 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
     });
   }
 
-  function startEditingEntry(entry: PlayerNoteEntry) {
-    setEditingEntryId(entry.id);
-    setEditSpot(entry.spot ?? "SRP");
-    setEditHand(entry.hand ?? "");
-    setEditBoard(entry.board ?? "");
-    setEditingEntryText(entry.text);
-    setEditTag(entry.tag ?? null);
-  }
-
-  function handleSaveEditedEntry(e?: React.FormEvent) {
-    if (e) e.preventDefault();
-    if (!selectedNote || !editingEntryId) return;
-    const trimmed = editingEntryText.trim();
-    const trimmedHand = editHand.trim();
-    const trimmedBoard = editBoard.trim();
-    if (!trimmed && !trimmedHand) {
-      handleDeleteEntry(editingEntryId);
-      setEditingEntryId(null);
-      return;
-    }
-    void savePlayerNoteRecord({
-      ...selectedNote,
-      entries: selectedNote.entries.map((it) =>
-        it.id === editingEntryId
-          ? {
-              ...it,
-              spot: editSpot,
-              hand: trimmedHand || undefined,
-              board: trimmedBoard || undefined,
-              text: trimmed || (trimmedBoard ? `Board ${trimmedBoard}` : "Mano registrada"),
-              tag: editTag || undefined,
-            }
-          : it
-      ),
-      updatedAt: new Date().toISOString(),
-    });
-    setEditingEntryId(null);
-    setEditingEntryText("");
-  }
-
   function handleCopyAllNotes() {
     if (!selectedNote) return;
     const lines: string[] = [];
@@ -596,25 +449,13 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
       lines.push(`Plan: ${selectedNote.summary.trim()}`);
     }
     for (const entry of selectedNote.entries) {
-      lines.push(formatEntryForCopy(entry));
+      lines.push(formatTickerEntryForCopy(entry));
     }
     if (lines.length === 0) return;
     void navigator.clipboard?.writeText(lines.join("\n"));
     setCopiedFeedback("all");
     setTimeout(() => setCopiedFeedback(null), 1800);
   }
-
-  function handleCopySingleEntry(entry: PlayerNoteEntry) {
-    void navigator.clipboard?.writeText(formatEntryForCopy(entry));
-    setCopiedFeedback(entry.id);
-    setTimeout(() => setCopiedFeedback(null), 1500);
-  }
-
-  const visibleTickerEntries = useMemo(() => {
-    const all = selectedNote?.entries ?? [];
-    if (tickerSpotFilter === "ALL") return all;
-    return all.filter((e) => (e.spot ?? "NONE") === tickerSpotFilter);
-  }, [selectedNote, tickerSpotFilter]);
 
   const exactSearchMatch = useMemo(() => {
     const q = normalizePlayerKey(searchQuery);
@@ -1138,9 +979,14 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
                                 [{HAND_SPOT_META[note.entries[0].spot]?.label}]
                               </span>
                             )}
+                            {note.entries[0].board && (
+                              <span className="text-slate-200 shrink-0">
+                                {renderCardsFourColor(note.entries[0].board)}
+                              </span>
+                            )}
                             {note.entries[0].hand && (
                               <span className="text-white shrink-0">
-                                {renderPokerTokens(note.entries[0].hand)}
+                                {renderCardsFourColor(note.entries[0].hand)}
                               </span>
                             )}
                             <span className="truncate">{note.entries[0].text}</span>
@@ -1351,324 +1197,14 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
                   </div>
                 </div>
 
-                {/* Card de Ticker de Manos de Un Renglón */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <StickyNote className="w-4 h-4 text-[#d4943a]" />
-                      <h3 className="text-sm font-bold text-white">
-                        Ticker de Manos ({selectedNote.entries.length})
-                      </h3>
-                    </div>
-
-                    {selectedNote.entries.length >= 2 && (
-                      <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                        <button
-                          type="button"
-                          onClick={() => setTickerSpotFilter("ALL")}
-                          className={`px-2 py-0.5 rounded-md border font-semibold transition-colors ${
-                            tickerSpotFilter === "ALL"
-                              ? "bg-slate-800 text-white border-slate-700"
-                              : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
-                          }`}
-                        >
-                          Todas
-                        </button>
-                        {(["SRP", "3BP", "ROLL", "4BP", "BWB", "LIMP"] as HandSpotType[])
-                          .filter((sp) => selectedNote.entries.some((e) => e.spot === sp))
-                          .map((sp) => (
-                            <button
-                              key={sp}
-                              type="button"
-                              onClick={() => setTickerSpotFilter(sp)}
-                              className={`px-2 py-0.5 rounded-md border font-semibold transition-colors ${
-                                tickerSpotFilter === sp
-                                  ? HAND_SPOT_META[sp].badgeClass
-                                  : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
-                              }`}
-                            >
-                              {HAND_SPOT_META[sp].label}
-                            </button>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Barra rápida de carga en 1 renglón */}
-                  <form onSubmit={handleAddNoteEntry} className="space-y-2">
-                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 bg-slate-950 border border-slate-800 focus-within:border-[#d4943a]/70 rounded-xl p-1.5 transition-colors">
-                      <select
-                        value={spotDraft}
-                        onChange={(e) => setSpotDraft(e.target.value as HandSpotType)}
-                        title="Tipo de pozo"
-                        className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-[11px] font-mono font-bold text-slate-200 focus:outline-none shrink-0"
-                      >
-                        {HAND_SPOT_ORDER.map((sp) => (
-                          <option key={sp} value={sp}>
-                            {HAND_SPOT_META[sp].label}
-                          </option>
-                        ))}
-                      </select>
-
-                      <input
-                        type="text"
-                        value={handDraft}
-                        onChange={(e) => setHandDraft(e.target.value)}
-                        placeholder="Mano (As4s / KJo)"
-                        className="w-28 sm:w-32 bg-slate-900 border border-slate-800 focus:border-[#d4943a]/60 rounded-lg px-2.5 py-1.5 text-xs font-mono font-semibold text-white placeholder:text-slate-500 placeholder:font-sans focus:outline-none shrink-0"
-                      />
-
-                      <input
-                        type="text"
-                        value={boardDraft}
-                        onChange={(e) => setBoardDraft(e.target.value)}
-                        placeholder="Board (K82r)"
-                        className="w-24 sm:w-28 bg-slate-900 border border-slate-800 focus:border-[#d4943a]/60 rounded-lg px-2 py-1.5 text-xs font-mono text-slate-200 placeholder:text-slate-500 placeholder:font-sans focus:outline-none shrink-0"
-                      />
-
-                      <input
-                        type="text"
-                        value={noteTextDraft}
-                        onChange={(e) => setNoteTextDraft(e.target.value)}
-                        placeholder="Línea corta: BTN call 3B · X/C F · bet 75% R (Enter)"
-                        className="flex-1 min-w-[160px] bg-transparent px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
-                      />
-
-                      <button
-                        type="submit"
-                        disabled={!noteTextDraft.trim() && !handDraft.trim()}
-                        className="px-3 py-1.5 rounded-lg bg-[#d4943a] hover:bg-[#e0a24a] disabled:opacity-35 text-slate-950 font-bold text-xs inline-flex items-center gap-1 transition-colors shrink-0"
-                        title="Registrar mano (Enter)"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Anotar</span>
-                      </button>
-                    </div>
-
-                    {/* Tags opcionales de 1 clic */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[10px] text-slate-500 mr-0.5">Tag:</span>
-                        {HAND_TAG_ORDER.map((t) => {
-                          const active = tagDraft === t;
-                          return (
-                            <button
-                              key={t}
-                              type="button"
-                              onClick={() => setTagDraft(active ? null : t)}
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
-                                active
-                                  ? HAND_TAG_META[t].badgeClass
-                                  : "bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-200"
-                              }`}
-                            >
-                              {HAND_TAG_META[t].label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <span className="text-[10px] text-slate-500 hidden sm:inline">
-                        Tip: escribí <code className="text-slate-300">AsKh</code> o{" "}
-                        <code className="text-slate-300">Ks7d2c</code> para ver palos en color
-                      </span>
-                    </div>
-                  </form>
-
-                  {/* Feed estilo Ticker de 1 renglón por mano */}
-                  {visibleTickerEntries.length === 0 ? (
-                    <div className="py-7 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
-                      {selectedNote.entries.length === 0 ? (
-                        <>
-                          Aún no registraste manos contra{" "}
-                          <strong className="text-slate-300">{selectedPlayer.playerName}</strong>.
-                          Cargá Spot, Mano y línea arriba y apretá Enter.
-                        </>
-                      ) : (
-                        <>No hay manos registradas en este spot.</>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/80 max-h-[380px] overflow-y-auto">
-                      {visibleTickerEntries.map((entry) => {
-                        const spotKey: HandSpotType = entry.spot ?? "NONE";
-                        const spotMeta = HAND_SPOT_META[spotKey] ?? HAND_SPOT_META.NONE;
-                        const tagMeta = entry.tag ? HAND_TAG_META[entry.tag] : null;
-                        const isEditing = editingEntryId === entry.id;
-                        const isExpanded = expandedEntryId === entry.id;
-
-                        if (isEditing) {
-                          return (
-                            <form
-                              key={entry.id}
-                              onSubmit={handleSaveEditedEntry}
-                              className="p-2.5 bg-slate-900/90 space-y-2"
-                            >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <select
-                                  value={editSpot}
-                                  onChange={(e) => setEditSpot(e.target.value as HandSpotType)}
-                                  className="bg-slate-950 border border-slate-700 rounded-md px-1.5 py-1 text-[11px] font-mono font-bold text-slate-200"
-                                >
-                                  {HAND_SPOT_ORDER.map((sp) => (
-                                    <option key={sp} value={sp}>
-                                      {HAND_SPOT_META[sp].label}
-                                    </option>
-                                  ))}
-                                </select>
-                                <input
-                                  type="text"
-                                  value={editHand}
-                                  onChange={(e) => setEditHand(e.target.value)}
-                                  placeholder="Mano"
-                                  className="w-24 bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-[11px] font-mono text-white"
-                                />
-                                <input
-                                  type="text"
-                                  value={editBoard}
-                                  onChange={(e) => setEditBoard(e.target.value)}
-                                  placeholder="Board"
-                                  className="w-24 bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-[11px] font-mono text-slate-200"
-                                />
-                                <input
-                                  type="text"
-                                  autoFocus
-                                  value={editingEntryText}
-                                  onChange={(e) => setEditingEntryText(e.target.value)}
-                                  placeholder="Línea / lectura"
-                                  className="flex-1 min-w-[160px] bg-slate-950 border border-[#d4943a]/70 rounded-md px-2 py-1 text-xs text-white focus:outline-none"
-                                />
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-1">
-                                  {HAND_TAG_ORDER.map((t) => (
-                                    <button
-                                      key={t}
-                                      type="button"
-                                      onClick={() => setEditTag(editTag === t ? null : t)}
-                                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
-                                        editTag === t
-                                          ? HAND_TAG_META[t].badgeClass
-                                          : "bg-slate-950 text-slate-500 border-slate-800"
-                                      }`}
-                                    >
-                                      {HAND_TAG_META[t].label}
-                                    </button>
-                                  ))}
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingEntryId(null)}
-                                    className="px-2 py-1 text-[11px] text-slate-400 hover:text-white"
-                                  >
-                                    Cancelar
-                                  </button>
-                                  <button
-                                    type="submit"
-                                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
-                                  >
-                                    Guardar
-                                  </button>
-                                </div>
-                              </div>
-                            </form>
-                          );
-                        }
-
-                        return (
-                          <div
-                            key={entry.id}
-                            onClick={() =>
-                              setExpandedEntryId(isExpanded ? null : entry.id)
-                            }
-                            className="group px-3 py-2 hover:bg-slate-900/75 transition-colors cursor-pointer flex items-center gap-2 text-xs"
-                          >
-                            {/* Spot badge */}
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border shrink-0 w-11 text-center ${spotMeta.badgeClass}`}
-                            >
-                              {spotMeta.label}
-                            </span>
-
-                            {/* Mano pill destacada */}
-                            {entry.hand && (
-                              <span className="px-2 py-0.5 rounded-md bg-[#1a222d] border border-[#d4943a]/45 text-[11px] text-[#f5efe4] shrink-0 shadow-xs">
-                                {renderPokerTokens(entry.hand)}
-                              </span>
-                            )}
-
-                            {/* Board pill opcional */}
-                            {entry.board && (
-                              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-slate-300 shrink-0">
-                                {renderPokerTokens(entry.board)}
-                              </span>
-                            )}
-
-                            {/* Línea / lectura en 1 renglón (se expande al hacer clic si es larga) */}
-                            <span
-                              className={`flex-1 min-w-0 text-slate-200 ${
-                                isExpanded ? "whitespace-normal break-words" : "truncate"
-                              }`}
-                              title={!isExpanded ? entry.text : undefined}
-                            >
-                              {entry.text}
-                            </span>
-
-                            {/* Tag de lectura opcional */}
-                            {tagMeta && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${tagMeta.badgeClass}`}
-                              >
-                                {tagMeta.label}
-                              </span>
-                            )}
-
-                            {/* Fecha */}
-                            <span className="text-[10px] text-slate-500 font-mono shrink-0 hidden sm:inline">
-                              {formatShortDate(entry.createdAt)}
-                            </span>
-
-                            {/* Acciones rápidas */}
-                            <div
-                              className="flex items-center gap-0.5 shrink-0 opacity-60 group-hover:opacity-100 transition-opacity"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => handleCopySingleEntry(entry)}
-                                className="p-1 text-slate-500 hover:text-slate-200 transition-colors"
-                                title="Copiar línea para PT4"
-                              >
-                                {copiedFeedback === entry.id ? (
-                                  <Check className="w-3 h-3 text-emerald-400" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => startEditingEntry(entry)}
-                                className="p-1 text-slate-500 hover:text-indigo-400 transition-colors"
-                                title="Editar mano"
-                              >
-                                <Edit2 className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteEntry(entry.id)}
-                                className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
-                                title="Eliminar mano"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                {/* Card de Ticker de Manos de Un Renglón (secuencia tipo GTO Wizard) */}
+                <HandTickerComposer
+                  key={selectedPlayer.playerName}
+                  playerName={selectedPlayer.playerName}
+                  entries={selectedNote.entries}
+                  onSaveEntry={handleSaveHandEntry}
+                  onDeleteEntry={handleDeleteEntry}
+                />
               </>
             )}
           </div>

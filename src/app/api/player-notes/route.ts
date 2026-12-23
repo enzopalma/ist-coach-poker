@@ -5,8 +5,43 @@ import {
   PlayerColorTag,
   PlayerNoteEntry,
   PlayerNoteRecord,
+  StreetActionStep,
+  StreetSequences,
   normalizePlayerKey,
 } from "@/lib/poolAnalytics";
+
+function sanitizeStreetSteps(raw: unknown): StreetActionStep[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (s): s is StreetActionStep =>
+        typeof s === "object" &&
+        s !== null &&
+        ((s as StreetActionStep).actor === "H" || (s as StreetActionStep).actor === "V") &&
+        typeof (s as StreetActionStep).action === "string"
+    )
+    .slice(0, 12)
+    .map((s) => ({
+      actor: s.actor,
+      action: s.action,
+      ...(typeof s.sizeBb === "number" && !Number.isNaN(s.sizeBb) && s.sizeBb > 0
+        ? { sizeBb: Number(s.sizeBb.toFixed(1)) }
+        : {}),
+    }));
+}
+
+function sanitizeStreets(raw: unknown): StreetSequences | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const obj = raw as Partial<StreetSequences>;
+  const PF = sanitizeStreetSteps(obj.PF);
+  const F = sanitizeStreetSteps(obj.F);
+  const T = sanitizeStreetSteps(obj.T);
+  const R = sanitizeStreetSteps(obj.R);
+  if (PF.length === 0 && F.length === 0 && T.length === 0 && R.length === 0) {
+    return undefined;
+  }
+  return { PF, F, T, R };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -105,21 +140,43 @@ export async function PUT(req: NextRequest) {
               typeof (e as PlayerNoteEntry).text === "string"
           )
           .slice(0, 150)
-          .map((e: PlayerNoteEntry) => ({
-            id: e.id.slice(0, 64),
-            createdAt:
-              typeof e.createdAt === "string" ? e.createdAt : new Date().toISOString(),
-            category: e.category || "GENERAL",
-            text: e.text.trim().slice(0, 400),
-            ...(e.spot ? { spot: e.spot } : {}),
-            ...(typeof e.hand === "string" && e.hand.trim()
-              ? { hand: e.hand.trim().slice(0, 24) }
-              : {}),
-            ...(typeof e.board === "string" && e.board.trim()
-              ? { board: e.board.trim().slice(0, 24) }
-              : {}),
-            ...(e.tag ? { tag: e.tag } : {}),
-          }))
+          .map((e: PlayerNoteEntry) => {
+            const cleanStreets = sanitizeStreets(e.streets);
+            return {
+              id: e.id.slice(0, 64),
+              createdAt:
+                typeof e.createdAt === "string" ? e.createdAt : new Date().toISOString(),
+              category: e.category || "GENERAL",
+              text: e.text.trim().slice(0, 400),
+              ...(e.spot ? { spot: e.spot } : {}),
+              ...(typeof e.stackBb === "number" && !Number.isNaN(e.stackBb) && e.stackBb > 0
+                ? { stackBb: Number(e.stackBb.toFixed(1)) }
+                : {}),
+              ...(e.position ? { position: e.position } : {}),
+              ...(e.heroPosition ? { heroPosition: e.heroPosition } : {}),
+              ...(e.ipOop ? { ipOop: e.ipOop } : {}),
+              ...(typeof e.hand === "string" && e.hand.trim()
+                ? { hand: e.hand.trim().slice(0, 24) }
+                : {}),
+              ...(typeof e.board === "string" && e.board.trim()
+                ? { board: e.board.trim().slice(0, 32) }
+                : {}),
+              ...(cleanStreets ? { streets: cleanStreets } : {}),
+              ...(typeof e.preflop === "string" && e.preflop.trim()
+                ? { preflop: e.preflop.trim().slice(0, 24) }
+                : {}),
+              ...(typeof e.flop === "string" && e.flop.trim()
+                ? { flop: e.flop.trim().slice(0, 24) }
+                : {}),
+              ...(typeof e.turn === "string" && e.turn.trim()
+                ? { turn: e.turn.trim().slice(0, 24) }
+                : {}),
+              ...(typeof e.river === "string" && e.river.trim()
+                ? { river: e.river.trim().slice(0, 24) }
+                : {}),
+              ...(e.tag ? { tag: e.tag } : {}),
+            };
+          })
       : [];
 
     const nowIso = new Date().toISOString();

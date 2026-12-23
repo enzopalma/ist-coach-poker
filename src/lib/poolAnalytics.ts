@@ -28,11 +28,32 @@ export type HandSpotType = "SRP" | "3BP" | "ROLL" | "4BP" | "LIMP" | "BWB" | "NO
 export type HandVerdictTag =
   | "BLUFF"
   | "VALUE"
+  | "THIN_VALUE"
   | "CALL_LIGHT"
   | "SLOWPLAY"
   | "OVERFOLD"
   | "DONK"
+  | "TRAP"
   | "AGRO";
+
+export type VillainPosition = "UTG" | "MP" | "CO" | "BTN" | "SB" | "BB";
+
+export type StreetName = "PF" | "F" | "T" | "R";
+export type HandActor = "H" | "V";
+export type StreetActionKind = "X" | "B" | "C" | "R" | "F" | "AI" | "LIMP" | "OR";
+
+export interface StreetActionStep {
+  actor: HandActor;
+  action: StreetActionKind;
+  sizeBb?: number;
+}
+
+export interface StreetSequences {
+  PF: StreetActionStep[];
+  F: StreetActionStep[];
+  T: StreetActionStep[];
+  R: StreetActionStep[];
+}
 
 export interface PlayerNoteEntry {
   id: string;
@@ -40,9 +61,174 @@ export interface PlayerNoteEntry {
   category: PlayerNoteCategory;
   text: string;
   spot?: HandSpotType;
+  stackBb?: number;
+  position?: VillainPosition;
+  heroPosition?: VillainPosition;
+  ipOop?: "IP" | "OOP";
   hand?: string;
   board?: string;
+  streets?: StreetSequences;
+  preflop?: string;
+  flop?: string;
+  turn?: string;
+  river?: string;
   tag?: HandVerdictTag;
+}
+
+export const VILLAIN_POSITIONS: VillainPosition[] = ["UTG", "MP", "CO", "BTN", "SB", "BB"];
+
+const PREFLOP_ORDER: Record<VillainPosition, number> = {
+  UTG: 0,
+  MP: 1,
+  CO: 2,
+  BTN: 3,
+  SB: 4,
+  BB: 5,
+};
+
+const POSTFLOP_ORDER: Record<VillainPosition, number> = {
+  SB: 0,
+  BB: 1,
+  UTG: 2,
+  MP: 3,
+  CO: 4,
+  BTN: 5,
+};
+
+export function getFirstActorForStreet(
+  street: StreetName,
+  heroPos: VillainPosition,
+  villainPos: VillainPosition
+): HandActor {
+  const order = street === "PF" ? PREFLOP_ORDER : POSTFLOP_ORDER;
+  return order[heroPos] <= order[villainPos] ? "H" : "V";
+}
+
+export function formatActionStep(step: StreetActionStep): string {
+  const size =
+    typeof step.sizeBb === "number" && !Number.isNaN(step.sizeBb) && step.sizeBb > 0
+      ? ` ${Number(step.sizeBb.toFixed(1))}bb`
+      : "";
+  switch (step.action) {
+    case "X":
+      return `${step.actor} X`;
+    case "C":
+      return `${step.actor} C`;
+    case "F":
+      return `${step.actor} F`;
+    case "AI":
+      return `${step.actor} AI${size}`;
+    case "LIMP":
+      return `${step.actor} Limp`;
+    case "OR":
+      return `${step.actor} OR${size}`;
+    case "B":
+      return `${step.actor} B${size}`;
+    case "R":
+      return `${step.actor} R${size}`;
+  }
+}
+
+export function formatStreetSequence(steps: StreetActionStep[]): string {
+  return steps.map(formatActionStep).join(" → ");
+}
+
+export function formatStreetsSummary(streets?: StreetSequences): string {
+  if (!streets) return "";
+  const parts: string[] = [];
+  (["PF", "F", "T", "R"] as StreetName[]).forEach((st) => {
+    const arr = streets[st];
+    if (arr && arr.length > 0) {
+      parts.push(`${st}: ${formatStreetSequence(arr)}`);
+    }
+  });
+  return parts.join(" | ");
+}
+
+export function createEmptyStreets(): StreetSequences {
+  return { PF: [], F: [], T: [], R: [] };
+}
+
+export const PREFLOP_ACTION_OPTIONS: string[] = [
+  "OR",
+  "Call",
+  "Limp",
+  "Limp/Call",
+  "Limp/3B",
+  "3-Bet",
+  "Call 3B",
+  "Squeeze",
+  "4-Bet",
+  "Call 4B",
+  "All-in PF",
+];
+
+export const FLOP_ACTION_OPTIONS: string[] = [
+  "",
+  "X",
+  "X/C",
+  "X/R",
+  "X/F",
+  "B 33%",
+  "B 50%",
+  "B 75%",
+  "B Pot",
+  "OB",
+  "Call",
+  "Raise",
+  "Donk",
+  "Fold",
+];
+
+export const TURN_ACTION_OPTIONS: string[] = [
+  "",
+  "X",
+  "X/C",
+  "X/R",
+  "X/F",
+  "B 33%",
+  "B 50%",
+  "B 75%",
+  "B Pot",
+  "OB",
+  "Probe",
+  "Delay CB",
+  "Call",
+  "Raise",
+  "Donk",
+  "Fold",
+];
+
+export const RIVER_ACTION_OPTIONS: string[] = [
+  "",
+  "X",
+  "X/C",
+  "X/R",
+  "X/F",
+  "B 33%",
+  "B 50%",
+  "B 75%",
+  "B Pot",
+  "OB",
+  "All-in",
+  "Call",
+  "Raise",
+  "Donk",
+  "Fold",
+];
+
+export function buildStructuredLineText(parts: {
+  preflop?: string;
+  flop?: string;
+  turn?: string;
+  river?: string;
+}): string {
+  const segs: string[] = [];
+  if (parts.preflop) segs.push(`PF: ${parts.preflop}`);
+  if (parts.flop) segs.push(`F: ${parts.flop}`);
+  if (parts.turn) segs.push(`T: ${parts.turn}`);
+  if (parts.river) segs.push(`R: ${parts.river}`);
+  return segs.join(" → ");
 }
 
 export const HAND_SPOT_META: Record<
@@ -55,7 +241,7 @@ export const HAND_SPOT_META: Record<
   "4BP": { label: "4BP", badgeClass: "bg-rose-500/20 text-rose-300 border-rose-500/40" },
   LIMP: { label: "LIMP", badgeClass: "bg-amber-500/20 text-amber-300 border-amber-500/40" },
   BWB: { label: "BvB", badgeClass: "bg-sky-500/20 text-sky-300 border-sky-500/40" },
-  NONE: { label: "NOTA", badgeClass: "bg-slate-900 text-slate-400 border-slate-800" },
+  NONE: { label: "OTRO", badgeClass: "bg-slate-900 text-slate-400 border-slate-800" },
 };
 
 export const HAND_TAG_META: Record<
@@ -64,10 +250,12 @@ export const HAND_TAG_META: Record<
 > = {
   BLUFF: { label: "Bluff", badgeClass: "bg-rose-500/15 text-rose-300 border-rose-500/40" },
   VALUE: { label: "Valor", badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40" },
+  THIN_VALUE: { label: "Valor fino", badgeClass: "bg-teal-500/15 text-teal-300 border-teal-500/40" },
   CALL_LIGHT: { label: "Call light", badgeClass: "bg-sky-500/15 text-sky-300 border-sky-500/40" },
   SLOWPLAY: { label: "Slowplay", badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/40" },
   OVERFOLD: { label: "Overfold", badgeClass: "bg-slate-800 text-slate-300 border-slate-700" },
   DONK: { label: "Donk", badgeClass: "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/40" },
+  TRAP: { label: "Trampa", badgeClass: "bg-purple-500/15 text-purple-300 border-purple-500/40" },
   AGRO: { label: "Agro", badgeClass: "bg-orange-500/15 text-orange-300 border-orange-500/40" },
 };
 
