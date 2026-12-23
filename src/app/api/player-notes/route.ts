@@ -104,7 +104,22 @@ export async function PUT(req: NextRequest) {
               typeof (e as PlayerNoteEntry).id === "string" &&
               typeof (e as PlayerNoteEntry).text === "string"
           )
-          .slice(0, 100)
+          .slice(0, 150)
+          .map((e: PlayerNoteEntry) => ({
+            id: e.id.slice(0, 64),
+            createdAt:
+              typeof e.createdAt === "string" ? e.createdAt : new Date().toISOString(),
+            category: e.category || "GENERAL",
+            text: e.text.trim().slice(0, 400),
+            ...(e.spot ? { spot: e.spot } : {}),
+            ...(typeof e.hand === "string" && e.hand.trim()
+              ? { hand: e.hand.trim().slice(0, 24) }
+              : {}),
+            ...(typeof e.board === "string" && e.board.trim()
+              ? { board: e.board.trim().slice(0, 24) }
+              : {}),
+            ...(e.tag ? { tag: e.tag } : {}),
+          }))
       : [];
 
     const nowIso = new Date().toISOString();

@@ -23,12 +23,53 @@ export type PlayerNoteCategory =
   | "RIVER"
   | "SHOWDOWN";
 
+export type HandSpotType = "SRP" | "3BP" | "ROLL" | "4BP" | "LIMP" | "BWB" | "NONE";
+
+export type HandVerdictTag =
+  | "BLUFF"
+  | "VALUE"
+  | "CALL_LIGHT"
+  | "SLOWPLAY"
+  | "OVERFOLD"
+  | "DONK"
+  | "AGRO";
+
 export interface PlayerNoteEntry {
   id: string;
   createdAt: string;
   category: PlayerNoteCategory;
   text: string;
+  spot?: HandSpotType;
+  hand?: string;
+  board?: string;
+  tag?: HandVerdictTag;
 }
+
+export const HAND_SPOT_META: Record<
+  HandSpotType,
+  { label: string; badgeClass: string }
+> = {
+  SRP: { label: "SRP", badgeClass: "bg-slate-800 text-slate-200 border-slate-700" },
+  "3BP": { label: "3BP", badgeClass: "bg-indigo-500/20 text-indigo-300 border-indigo-500/40" },
+  ROLL: { label: "ROLL", badgeClass: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" },
+  "4BP": { label: "4BP", badgeClass: "bg-rose-500/20 text-rose-300 border-rose-500/40" },
+  LIMP: { label: "LIMP", badgeClass: "bg-amber-500/20 text-amber-300 border-amber-500/40" },
+  BWB: { label: "BvB", badgeClass: "bg-sky-500/20 text-sky-300 border-sky-500/40" },
+  NONE: { label: "NOTA", badgeClass: "bg-slate-900 text-slate-400 border-slate-800" },
+};
+
+export const HAND_TAG_META: Record<
+  HandVerdictTag,
+  { label: string; badgeClass: string }
+> = {
+  BLUFF: { label: "Bluff", badgeClass: "bg-rose-500/15 text-rose-300 border-rose-500/40" },
+  VALUE: { label: "Valor", badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40" },
+  CALL_LIGHT: { label: "Call light", badgeClass: "bg-sky-500/15 text-sky-300 border-sky-500/40" },
+  SLOWPLAY: { label: "Slowplay", badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/40" },
+  OVERFOLD: { label: "Overfold", badgeClass: "bg-slate-800 text-slate-300 border-slate-700" },
+  DONK: { label: "Donk", badgeClass: "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/40" },
+  AGRO: { label: "Agro", badgeClass: "bg-orange-500/15 text-orange-300 border-orange-500/40" },
+};
 
 export interface PlayerNoteRecord {
   playerName: string;
