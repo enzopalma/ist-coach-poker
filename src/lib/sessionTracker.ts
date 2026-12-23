@@ -125,6 +125,7 @@ export interface PendingCooldownSession {
   netWonUsd: number | null;
   source: "POSTGRES_LIVE" | "SUPABASE_CLOUD" | "MANUAL";
   warmup?: WarmupSnapshot;
+  recoveredFromPt4?: boolean;
 }
 
 export interface TableBreakdownEntry {

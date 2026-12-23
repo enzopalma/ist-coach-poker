@@ -10,6 +10,10 @@ import {
   SPOT_OPTIMAL_FREQ_RANGES,
   SpotStat,
 } from "@/data/pt4Analytics";
+import {
+  Pt4RawHandRow,
+  detectSessionsFromHandRows,
+} from "@/lib/pt4SessionDetector";
 
 export const dynamic = "force-dynamic";
 
@@ -604,8 +608,17 @@ async function handlePt4Request(params: {
   action?: string;
   sampleFilter?: SampleFilterState;
   includeBaseline?: boolean;
+  days?: number;
+  gapMinutes?: number;
 }) {
-  const { config, action = "fetch_stats", sampleFilter, includeBaseline = false } = params;
+  const {
+    config,
+    action = "fetch_stats",
+    sampleFilter,
+    includeBaseline = false,
+    days = 14,
+    gapMinutes = 30,
+  } = params;
   const client = new Client({
     host: config.host,
     port: Number(config.port),
@@ -675,6 +688,45 @@ async function handlePt4Request(params: {
       }
       targetPlayerId = Number(topPlayerRes.rows[0].id_player);
       resolvedPlayerName = topPlayerRes.rows[0].player_name;
+    }
+
+    if (action === "list_sessions") {
+      const safeDays = Math.max(1, Math.min(60, Math.round(Number(days) || 14)));
+      const safeGapMinutes = Math.max(10, Math.min(120, Math.round(Number(gapMinutes) || 30)));
+      const handsRes = await client.query<Pt4RawHandRow>(
+        `
+        SELECT
+          (s.date_played AT TIME ZONE 'UTC') AS played_at,
+          h.id_table,
+          s.amt_won,
+          CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END AS bb_won,
+          CASE WHEN l.amt_bb > 0 THEN (COALESCE(s.amt_expected_won, s.amt_won) / l.amt_bb) ELSE 0 END AS ev_bb_won
+        FROM cash_hand_player_statistics s
+        JOIN cash_hand_summary h ON h.id_hand = s.id_hand
+        LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
+        WHERE s.id_player = $1
+          AND s.date_played >= ((NOW() AT TIME ZONE 'UTC') - make_interval(days => $2::int))
+        ORDER BY s.date_played ASC;
+        `,
+        [targetPlayerId, safeDays]
+      );
+
+      const sessions = detectSessionsFromHandRows(handsRes.rows, {
+        source: "POSTGRES_LIVE",
+        gapMinutes: safeGapMinutes,
+        minHands: 5,
+        maxSessions: 50,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        source: "POSTGRES_LIVE",
+        playerName: resolvedPlayerName,
+        databaseName: config.database,
+        days: safeDays,
+        gapMinutes: safeGapMinutes,
+        sessions,
+      });
     }
 
     // Live activity metadata (PT4 almacena date_played en UTC sin timezone)
@@ -789,12 +841,16 @@ export async function GET(req: NextRequest) {
   const customTo = sp.get("to") || undefined;
   const playerName = sp.get("player") || DEFAULT_PT4_CONFIG.playerName || "";
   const action = sp.get("action") || "fetch_stats";
+  const days = sp.get("days") ? Number(sp.get("days")) : 14;
+  const gapMinutes = sp.get("gapMinutes") ? Number(sp.get("gapMinutes")) : 30;
 
   return handlePt4Request({
     config: { ...DEFAULT_PT4_CONFIG, playerName },
     action,
     sampleFilter: { preset, customFrom, customTo },
     includeBaseline: sp.get("includeBaseline") === "1",
+    days,
+    gapMinutes,
   });
 }
 
@@ -814,6 +870,8 @@ export async function POST(req: NextRequest) {
       action = "fetch_stats",
       sampleFilter,
       includeBaseline = false,
+      days = 14,
+      gapMinutes = 30,
     } = body;
 
     if (typeof host !== "string" || !isAllowedPt4Host(host)) {
@@ -832,6 +890,8 @@ export async function POST(req: NextRequest) {
       action,
       sampleFilter,
       includeBaseline,
+      days: Number(days) || 14,
+      gapMinutes: Number(gapMinutes) || 30,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Solicitud inválida";

@@ -24,6 +24,8 @@ import SessionCooldown from "@/components/SessionCooldown";
 import BankrollTracker from "@/components/BankrollTracker";
 import ExploitGuide from "@/components/ExploitGuide";
 import Pt4ConnectionModal from "@/components/Pt4ConnectionModal";
+import Pt4SessionRecoveryModal from "@/components/Pt4SessionRecoveryModal";
+import { DetectedPt4Session } from "@/lib/pt4SessionDetector";
 import {
   ActiveSessionState,
   DEFAULT_WARMUP_ITEMS,
@@ -31,6 +33,7 @@ import {
   SavedSessionRecord,
   SessionQuality,
   WarmupChecklistItem,
+  WarmupSnapshot,
   computeLiveSessionMetrics,
   computeWarmupSnapshot,
   createInitialSessionState,
@@ -88,6 +91,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
   const [baselineSummary, setBaselineSummary] = useState<Pt4DatabaseSummary>(DEMO_PT4_DATABASE);
   const [sampleFilter, setSampleFilter] = useState<SampleFilterState>({ preset: "ALL_TIME" });
   const [isDbModalOpen, setIsDbModalOpen] = useState(false);
+  const [isRecoveryModalOpen, setIsRecoveryModalOpen] = useState(false);
 
   // Sincronización en vivo PT4
   const [isLiveActive, setIsLiveActive] = useState(false);
@@ -691,10 +695,20 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
     bbResult: number | null;
     avgTables?: number;
     durationMinutes: number;
+    warmup?: WarmupSnapshot;
     notes: string;
   }) {
     if (pendingCooldown) {
       const hands = pendingCooldown.hands;
+      const originalMinutes = Math.max(1, Math.round(pendingCooldown.durationSeconds / 60));
+      const resolvedDurationSeconds =
+        payload.durationMinutes > 0 && payload.durationMinutes !== originalMinutes
+          ? Math.round(payload.durationMinutes * 60)
+          : pendingCooldown.durationSeconds;
+      const resolvedHandsPerHour =
+        resolvedDurationSeconds >= 10 && hands > 0
+          ? Math.round(hands / (resolvedDurationSeconds / 3600))
+          : pendingCooldown.handsPerHour;
       const resolvedBbWon = payload.bbResult !== null ? payload.bbResult : pendingCooldown.bbWon;
       const resolvedBb100 =
         resolvedBbWon !== null && hands > 0
@@ -706,21 +720,89 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
           : pendingCooldown.avgTables;
 
       const savedRecord: SavedSessionRecord = {
-        ...pendingCooldown,
+        id: pendingCooldown.id,
+        startedAtIso: pendingCooldown.startedAtIso,
+        endedAtIso: pendingCooldown.endedAtIso,
+        durationSeconds: resolvedDurationSeconds,
+        hands: pendingCooldown.hands,
+        handsPerHour: resolvedHandsPerHour,
         avgTables: resolvedAvgTables,
+        tableTimeBreakdown: pendingCooldown.tableTimeBreakdown,
         bbWon: resolvedBbWon,
+        evBbWon: pendingCooldown.evBbWon,
         bb100: resolvedBb100,
+        evBb100: pendingCooldown.evBb100,
+        netWonUsd: pendingCooldown.netWonUsd,
+        source: pendingCooldown.source,
+        warmup: payload.warmup ?? pendingCooldown.warmup,
         gameQuality: payload.gameQuality,
         respectedPlan: payload.respectedPlan,
         notes: payload.notes.trim() || undefined,
       };
 
-      const nextHistory = [savedRecord, ...sessionHistory];
+      const nextHistory = [
+        savedRecord,
+        ...sessionHistory.filter((r) => r.id !== savedRecord.id),
+      ].sort((a, b) => new Date(b.endedAtIso).getTime() - new Date(a.endedAtIso).getTime());
       setSessionHistory(nextHistory);
       persistSessionHistory(nextHistory);
       setPendingCooldown(null);
       persistPendingCooldown(null);
     }
+  }
+
+  function handleRecoverSessionToCooldown(session: DetectedPt4Session) {
+    const pending: PendingCooldownSession = {
+      id: session.id,
+      startedAtIso: session.startedAtIso,
+      endedAtIso: session.endedAtIso,
+      durationSeconds: session.durationSeconds,
+      hands: session.hands,
+      handsPerHour: session.handsPerHour,
+      avgTables: session.avgTables,
+      tableTimeBreakdown:
+        Object.keys(session.tableTimeBreakdown).length > 0
+          ? session.tableTimeBreakdown
+          : undefined,
+      bbWon: session.bbWon,
+      evBbWon: session.evBbWon,
+      bb100: session.bb100,
+      evBb100: session.evBb100,
+      netWonUsd: session.netWonUsd,
+      source: session.source,
+      recoveredFromPt4: true,
+    };
+    setPendingCooldown(pending);
+    persistPendingCooldown(pending);
+    openStation("cooldown");
+  }
+
+  function handleSaveRecoveredSessionDirectly(session: DetectedPt4Session) {
+    const record: SavedSessionRecord = {
+      id: session.id,
+      startedAtIso: session.startedAtIso,
+      endedAtIso: session.endedAtIso,
+      durationSeconds: session.durationSeconds,
+      hands: session.hands,
+      handsPerHour: session.handsPerHour,
+      avgTables: session.avgTables,
+      tableTimeBreakdown:
+        Object.keys(session.tableTimeBreakdown).length > 0
+          ? session.tableTimeBreakdown
+          : undefined,
+      bbWon: session.bbWon,
+      evBbWon: session.evBbWon,
+      bb100: session.bb100,
+      evBb100: session.evBb100,
+      netWonUsd: session.netWonUsd,
+      source: session.source,
+    };
+    const nextHistory = [
+      record,
+      ...sessionHistory.filter((r) => r.id !== record.id),
+    ].sort((a, b) => new Date(b.endedAtIso).getTime() - new Date(a.endedAtIso).getTime());
+    setSessionHistory(nextHistory);
+    persistSessionHistory(nextHistory);
   }
 
   function handleDiscardPendingCooldown() {
@@ -931,6 +1013,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
               void refreshLiveStats();
             }}
             isRefreshingPt4={isRefreshing}
+            onOpenPt4Recovery={() => setIsRecoveryModalOpen(true)}
           />
         );
 
@@ -947,6 +1030,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
             onDiscardPending={handleDiscardPendingCooldown}
             onFinishLiveSessionNow={handleFinishSessionToCooldown}
             onGoToSession={() => openStation("session", "session")}
+            onOpenPt4Recovery={() => setIsRecoveryModalOpen(true)}
           />
         );
 
@@ -1118,7 +1202,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
         dbTone={dbTone}
         userEmail={userEmail}
         onOpenDbModal={() => setIsDbModalOpen(true)}
-        disableEscape={isDbModalOpen || isImportOpen}
+        disableEscape={isDbModalOpen || isImportOpen || isRecoveryModalOpen}
         renderStationContent={renderStationContent}
       />
 
@@ -1128,6 +1212,16 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
         onClose={() => setIsDbModalOpen(false)}
         currentDb={dbSummary}
         onSelectDatabase={handleSelectDatabase}
+      />
+
+      {/* PT4 Session Recovery Modal */}
+      <Pt4SessionRecoveryModal
+        isOpen={isRecoveryModalOpen}
+        onClose={() => setIsRecoveryModalOpen(false)}
+        dataMode={dataMode}
+        sessionHistory={sessionHistory}
+        onSendToCooldown={handleRecoverSessionToCooldown}
+        onSaveDirectly={handleSaveRecoveredSessionDirectly}
       />
     </>
   );

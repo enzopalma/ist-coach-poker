@@ -71,6 +71,7 @@ interface WarmupRoutineProps {
   onDeleteSession: (id: string) => void;
   onManualRefreshPt4?: () => void;
   isRefreshingPt4?: boolean;
+  onOpenPt4Recovery?: () => void;
 }
 
 export default function WarmupRoutine({
@@ -97,6 +98,7 @@ export default function WarmupRoutine({
   onDeleteSession,
   onManualRefreshPt4,
   isRefreshingPt4 = false,
+  onOpenPt4Recovery,
 }: WarmupRoutineProps) {
   // Checklist (estado sincronizado con la sesión desde IstAppShell)
   const items = warmupItems;
@@ -908,6 +910,18 @@ export default function WarmupRoutine({
                   </span>
                 )}
               </div>
+
+              {onOpenPt4Recovery && (
+                <button
+                  type="button"
+                  onClick={onOpenPt4Recovery}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-emerald-500/30 text-[11px] font-medium text-emerald-300 hover:text-emerald-200 transition-colors"
+                  title="Detectar sesiones jugadas en PokerTracker 4 cuando olvidaste iniciar el reloj"
+                >
+                  <Database className="w-3 h-3" />
+                  <span>¿Olvidaste el reloj? Recuperar de PT4</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -987,13 +1001,25 @@ export default function WarmupRoutine({
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setShowManualLogForm((v) => !v)}
-                    className="text-[11px] text-slate-400 hover:text-indigo-300 transition-colors"
-                  >
-                    + Cargar sesión manual
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {onOpenPt4Recovery && (
+                      <button
+                        type="button"
+                        onClick={onOpenPt4Recovery}
+                        className="text-[11px] text-emerald-400 hover:text-emerald-300 font-medium inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Database className="w-3 h-3" />
+                        <span>Recuperar de PT4</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowManualLogForm((v) => !v)}
+                      className="text-[11px] text-slate-400 hover:text-indigo-300 transition-colors"
+                    >
+                      + Cargar sesión manual
+                    </button>
+                  </div>
                 </div>
 
                 {showManualLogForm && (

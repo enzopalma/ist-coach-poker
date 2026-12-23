@@ -746,6 +746,133 @@ function buildDailyBucketsSummary(dailyStatsRows, dailySpotsRows, playerName, da
   };
 }
 
+function buildRecentSessionsSummary(handRows, playerName, database, days = 30, gapMinutes = 30) {
+  const gapMs = gapMinutes * 60 * 1000;
+  const TABLE_ACTIVE_GAP_MS = 4 * 60 * 1000;
+  const TABLE_TAIL_PAD_MS = 45 * 1000;
+
+  const clusters = [];
+  let cur = null;
+
+  for (const row of handRows) {
+    const t = new Date(row.played_at).getTime();
+    if (Number.isNaN(t)) continue;
+    if (!cur || t - cur.lastMs > gapMs) {
+      if (cur) clusters.push(cur);
+      cur = {
+        startMs: t,
+        lastMs: t,
+        hands: 0,
+        bbWon: 0,
+        evBbWon: 0,
+        netWonUsd: 0,
+        tableTimestamps: new Map(),
+      };
+    }
+    cur.lastMs = t;
+    cur.hands += 1;
+    cur.bbWon += Number(row.bb_won || 0);
+    cur.evBbWon += Number(row.ev_bb_won || 0);
+    cur.netWonUsd += Number(row.amt_won || 0);
+    const tid = row.id_table !== null && row.id_table !== undefined ? String(row.id_table) : "t-0";
+    if (!cur.tableTimestamps.has(tid)) cur.tableTimestamps.set(tid, []);
+    cur.tableTimestamps.get(tid).push(t);
+  }
+  if (cur) clusters.push(cur);
+
+  const sessions = [];
+  for (const c of clusters) {
+    if (c.hands < 5) continue;
+    const durationSeconds = Math.max(60, Math.round((c.lastMs - c.startMs) / 1000));
+    const handsPerHour = Math.round(c.hands / (durationSeconds / 3600));
+    const bbWon = Number(c.bbWon.toFixed(1));
+    const evBbWon = Number(c.evBbWon.toFixed(1));
+    const netWonUsd = Number(c.netWonUsd.toFixed(2));
+    const bb100 = Number(((bbWon / c.hands) * 100).toFixed(1));
+    const evBb100 = Number(((evBbWon / c.hands) * 100).toFixed(1));
+
+    const events = [];
+    const capEndMs = c.lastMs + TABLE_TAIL_PAD_MS;
+    for (const times of c.tableTimestamps.values()) {
+      if (times.length === 0) continue;
+      let segStart = times[0];
+      let segEnd = times[0];
+      for (let i = 1; i < times.length; i++) {
+        if (times[i] - segEnd <= TABLE_ACTIVE_GAP_MS) {
+          segEnd = times[i];
+        } else {
+          events.push([segStart, 1], [Math.min(segEnd + TABLE_TAIL_PAD_MS, capEndMs), -1]);
+          segStart = times[i];
+          segEnd = times[i];
+        }
+      }
+      events.push([segStart, 1], [Math.min(segEnd + TABLE_TAIL_PAD_MS, capEndMs), -1]);
+    }
+    events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+    let active = 0;
+    let maxTables = 0;
+    let prevT = null;
+    let tableSecs = 0;
+    let trackedSecs = 0;
+    const breakdown = {};
+    for (const [t, delta] of events) {
+      if (prevT !== null && t > prevT && active > 0) {
+        const dt = (t - prevT) / 1000;
+        tableSecs += active * dt;
+        trackedSecs += dt;
+        const k = String(active);
+        breakdown[k] = (breakdown[k] || 0) + dt;
+      }
+      active += delta;
+      if (active > maxTables) maxTables = active;
+      prevT = t;
+    }
+
+    const tableTimeBreakdown = {};
+    for (const [k, secs] of Object.entries(breakdown)) {
+      const r = Math.round(secs);
+      if (r >= 1) tableTimeBreakdown[k] = r;
+    }
+
+    const avgTables =
+      trackedSecs > 0
+        ? Number((tableSecs / trackedSecs).toFixed(1))
+        : c.tableTimestamps.size > 0
+        ? 1
+        : 0;
+
+    sessions.push({
+      id: `pt4-${c.startMs}-${c.lastMs}-${c.hands}`,
+      startedAtIso: new Date(c.startMs).toISOString(),
+      endedAtIso: new Date(c.lastMs).toISOString(),
+      durationSeconds,
+      hands: c.hands,
+      handsPerHour,
+      avgTables,
+      maxTables: Math.max(1, maxTables),
+      tableTimeBreakdown,
+      bbWon,
+      evBbWon,
+      bb100,
+      evBb100,
+      netWonUsd,
+      source: "SUPABASE_CLOUD",
+    });
+  }
+
+  sessions.sort((a, b) => new Date(b.endedAtIso).getTime() - new Date(a.endedAtIso).getTime());
+
+  return {
+    version: 1,
+    playerName,
+    databaseName: database,
+    days,
+    gapMinutes,
+    sessions: sessions.slice(0, 50),
+  };
+}
+
 async function upsertSnapshotsToSupabase(rows) {
   const headers = {
     apikey: supabaseSecretKey,
@@ -894,6 +1021,41 @@ async function syncOnce() {
       total_hands: Number(meta.total_hands || 0),
       last_hand_at: liveMeta.lastHandAt,
       summary: dailyBuckets,
+      synced_at: syncedAt,
+    });
+
+    // Sincronizar también las sesiones recientes (últimos 30 días) para poder recuperarlas si se olvidó activar el reloj
+    const recentHandsRes = await client.query(
+      `
+      SELECT
+        (s.date_played AT TIME ZONE 'UTC') AS played_at,
+        h.id_table,
+        s.amt_won,
+        CASE WHEN l.amt_bb > 0 THEN (s.amt_won / l.amt_bb) ELSE 0 END AS bb_won,
+        CASE WHEN l.amt_bb > 0 THEN (COALESCE(s.amt_expected_won, s.amt_won) / l.amt_bb) ELSE 0 END AS ev_bb_won
+      FROM cash_hand_player_statistics s
+      JOIN cash_hand_summary h ON h.id_hand = s.id_hand
+      LEFT JOIN cash_limit l ON s.id_limit = l.id_limit
+      WHERE s.id_player = $1
+        AND s.date_played >= ((NOW() AT TIME ZONE 'UTC') - INTERVAL '30 days')
+      ORDER BY s.date_played ASC;
+      `,
+      [hero.id_player]
+    );
+    const recentSessionsSummary = buildRecentSessionsSummary(
+      recentHandsRes.rows,
+      hero.player_name,
+      pgConfig.database,
+      30,
+      30
+    );
+    snapshots.push({
+      player_name: hero.player_name,
+      preset: "RECENT_SESSIONS",
+      database_name: pgConfig.database,
+      total_hands: Number(meta.total_hands || 0),
+      last_hand_at: liveMeta.lastHandAt,
+      summary: recentSessionsSummary,
       synced_at: syncedAt,
     });
 

@@ -10,6 +10,7 @@ import {
 } from "@/data/pt4Analytics";
 import { fetchCloudPresets, fetchCloudSnapshot, isSupabaseConfigured } from "@/lib/supabaseRest";
 import { isPt4OwnerEmail, requireAuthenticatedUser } from "@/lib/supabase/authGuard";
+import { DetectedPt4Session } from "@/lib/pt4SessionDetector";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +56,15 @@ interface DailySpotBucket {
   wtsd_cnt: number;
   wsd_cnt: number;
   wwsf_cnt: number;
+}
+
+interface RecentSessionsPayload {
+  version: number;
+  playerName: string;
+  databaseName: string;
+  days: number;
+  gapMinutes: number;
+  sessions: DetectedPt4Session[];
 }
 
 interface DailyBucketsPayload {
@@ -502,11 +512,44 @@ export async function GET(req: NextRequest) {
 
   try {
     const sp = req.nextUrl.searchParams;
+    const action = sp.get("action") || "fetch_stats";
     const preset = (sp.get("preset") as SampleFilterPreset) || "ALL_TIME";
     const player = sp.get("player") || undefined;
     const includeBaseline = sp.get("includeBaseline") === "1";
     const fromDate = sp.get("from")?.trim() || undefined;
     const toDate = sp.get("to")?.trim() || undefined;
+
+    if (action === "list_sessions") {
+      const sessionsRow = await fetchCloudSnapshot<RecentSessionsPayload>(
+        "RECENT_SESSIONS",
+        player
+      );
+      if (!sessionsRow || !sessionsRow.summary || !Array.isArray(sessionsRow.summary.sessions)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            notFound: true,
+            error:
+              "Todavía no se sincronizaron las sesiones recientes en la nube. Ejecutá Sincronizar-Nube-PT4.bat en tu PC con PT4 para subirlas.",
+          },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          ok: true,
+          source: "SUPABASE_CLOUD",
+          playerName: sessionsRow.player_name,
+          databaseName: sessionsRow.database_name,
+          syncedAt: sessionsRow.synced_at,
+          days: sessionsRow.summary.days ?? 30,
+          gapMinutes: sessionsRow.summary.gapMinutes ?? 30,
+          sessions: sessionsRow.summary.sessions,
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
 
     if (preset === "CUSTOM_DATE") {
       const dailyRow = await fetchCloudSnapshot<DailyBucketsPayload>("DAILY_BUCKETS", player);

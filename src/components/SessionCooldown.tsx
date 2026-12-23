@@ -17,6 +17,7 @@ import {
   Zap,
   X,
   Flame,
+  Database,
 } from "lucide-react";
 import {
   PendingCooldownSession,
@@ -55,11 +56,13 @@ interface SessionCooldownProps {
     bbResult: number | null;
     avgTables?: number;
     durationMinutes: number;
+    warmup?: WarmupSnapshot;
     notes: string;
   }) => void;
   onDiscardPending: () => void;
   onFinishLiveSessionNow: () => void;
   onGoToSession: () => void;
+  onOpenPt4Recovery?: () => void;
 }
 
 export default function SessionCooldown({
@@ -69,6 +72,7 @@ export default function SessionCooldown({
   onDiscardPending,
   onFinishLiveSessionNow,
   onGoToSession,
+  onOpenPt4Recovery,
 }: SessionCooldownProps) {
   const [history, setHistory] = useState<CooldownRecord[]>([]);
   const [manualOverrideOpen, setManualOverrideOpen] = useState(false);
@@ -109,6 +113,7 @@ export default function SessionCooldown({
     );
     setGameQuality("A_GAME");
     setRespectedPlan(true);
+    setManualWarmupStatus(pendingSession.warmup?.status ?? "COMPLETED");
     setNotes("");
   }, [pendingSession]);
 
@@ -140,10 +145,22 @@ export default function SessionCooldown({
         ? Number(parsedAvgTables.toFixed(1))
         : pendingSession?.avgTables;
 
+    const resolvedPendingWarmup: WarmupSnapshot | undefined = pendingSession
+      ? pendingSession.recoveredFromPt4 && !pendingSession.warmup
+        ? {
+            status: manualWarmupStatus,
+            completedCount: manualWarmupStatus === "COMPLETED" ? 1 : 0,
+            totalCount: 1,
+          }
+        : pendingSession.warmup
+      : undefined;
+
+    const recordDate = pendingSession?.endedAtIso ? new Date(pendingSession.endedAtIso) : new Date();
+
     const record: CooldownRecord = {
       id: `cool-${Date.now()}`,
       sessionId: pendingSession?.id,
-      date: new Date().toLocaleDateString("es-ES", {
+      date: recordDate.toLocaleDateString("es-ES", {
         day: "2-digit",
         month: "short",
         hour: "2-digit",
@@ -156,11 +173,14 @@ export default function SessionCooldown({
       ...(pendingSession
         ? {
             hands: pendingSession.hands,
-            handsPerHour: pendingSession.handsPerHour,
+            handsPerHour:
+              durationMinutes > 0 && pendingSession.hands > 0
+                ? Math.round(pendingSession.hands / (durationMinutes / 60))
+                : pendingSession.handsPerHour,
             avgTables: validAvgTables ?? pendingSession.avgTables,
             tableTimeBreakdown: pendingSession.tableTimeBreakdown,
             bb100: computedBb100,
-            warmup: pendingSession.warmup,
+            warmup: resolvedPendingWarmup,
           }
         : {
             ...(hands
@@ -197,6 +217,7 @@ export default function SessionCooldown({
         bbResult: validBb,
         avgTables: validAvgTables,
         durationMinutes,
+        warmup: resolvedPendingWarmup,
         notes: notes.trim(),
       });
     }
@@ -304,7 +325,17 @@ export default function SessionCooldown({
                 )}
               </div>
 
-              <div className="pt-2 border-t border-slate-800/80">
+              <div className="pt-2 border-t border-slate-800/80 flex flex-col items-center gap-2">
+                {onOpenPt4Recovery && (
+                  <button
+                    type="button"
+                    onClick={onOpenPt4Recovery}
+                    className="w-full py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-emerald-500/30 text-emerald-300 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    <span>¿Olvidaste el reloj? Recuperar sesión de PT4</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setManualOverrideOpen(true)}
@@ -324,7 +355,9 @@ export default function SessionCooldown({
                   <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
                   <span className="text-sm font-semibold text-white">
                     {pendingSession
-                      ? "Cool-down de Sesión Terminada"
+                      ? pendingSession.recoveredFromPt4
+                        ? "Cool-down de Sesión Recuperada (PT4)"
+                        : "Cool-down de Sesión Terminada"
                       : "Evaluación Manual de Sesión"}
                   </span>
                 </div>
@@ -354,11 +387,28 @@ export default function SessionCooldown({
                 <div className="bg-slate-950 border border-indigo-500/30 rounded-xl p-3 space-y-2">
                   <div className="flex items-center justify-between text-[10px] text-indigo-300 font-semibold uppercase tracking-wider">
                     <span className="flex items-center gap-1">
-                      <Timer className="w-3 h-3" />
-                      Datos vinculados del reloj
+                      {pendingSession.recoveredFromPt4 ? (
+                        <Database className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Timer className="w-3 h-3" />
+                      )}
+                      {pendingSession.recoveredFromPt4
+                        ? "Datos recuperados desde PT4"
+                        : "Datos vinculados del reloj"}
                     </span>
                     <span className="font-mono text-slate-400 normal-case">
-                      {formatDurationShort(pendingSession.durationSeconds)}
+                      {pendingSession.recoveredFromPt4
+                        ? `${new Date(pendingSession.startedAtIso).toLocaleDateString("es-ES", {
+                            day: "2-digit",
+                            month: "short",
+                          })} · ${new Date(pendingSession.startedAtIso).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}–${new Date(pendingSession.endedAtIso).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })} (${formatDurationShort(pendingSession.durationSeconds)})`
+                        : formatDurationShort(pendingSession.durationSeconds)}
                     </span>
                   </div>
 
@@ -587,8 +637,8 @@ export default function SessionCooldown({
                 </div>
               </div>
 
-              {/* Warm-up en cierre manual */}
-              {!pendingSession && (
+              {/* Warm-up en cierre manual o sesión recuperada desde PT4 */}
+              {(!pendingSession || (pendingSession.recoveredFromPt4 && !pendingSession.warmup)) && (
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1.5">
                     ¿Hiciste el Warm-up antes de esta sesión?
