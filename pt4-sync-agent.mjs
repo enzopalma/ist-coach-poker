@@ -16,8 +16,17 @@
 import pg from "pg";
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "url";
 
 const { Client } = pg;
+const SELF_FILE_PATH = fileURLToPath(import.meta.url);
+const INITIAL_SELF_MTIME = (() => {
+  try {
+    return fs.statSync(SELF_FILE_PATH).mtimeMs;
+  } catch {
+    return 0;
+  }
+})();
 
 // Cargar .env.local y .env automáticamente (sin dependencias extra)
 function loadEnvFile(filename) {
@@ -1466,6 +1475,15 @@ async function main() {
   if (watchMode) {
     console.log(`👀 Vigilando cambios en PT4 cada ${intervalSec}s (Ctrl+C para detener)...`);
     setInterval(() => {
+      try {
+        const currentMtime = fs.statSync(SELF_FILE_PATH).mtimeMs;
+        if (INITIAL_SELF_MTIME > 0 && currentMtime !== INITIAL_SELF_MTIME) {
+          console.log("🔄 Código de pt4-sync-agent.mjs actualizado; saliendo para reinicio automático...");
+          process.exit(0);
+        }
+      } catch {
+        // ignore stat errors
+      }
       void syncOnce();
     }, intervalSec * 1000);
   }
