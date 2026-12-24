@@ -449,15 +449,43 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
     setLiveSession((prev) => {
       const prevAnchor = prev.lastPt4Anchor;
       const sameStream =
-        prevAnchor &&
-        prevAnchor.source === currentAnchor.source &&
-        prevAnchor.playerName === currentAnchor.playerName;
+        Boolean(prevAnchor) &&
+        prevAnchor!.playerName.trim().toLowerCase() ===
+          currentAnchor.playerName.trim().toLowerCase();
 
-      // Si el reloj está pausado, solo actualizar el ancla y el conteo actual de mesas (sin acumular tiempo)
+      // Si el reloj está pausado:
+      // - Dentro de los 90s posteriores a pausar, acreditar manos que llegaron con lag de sincronización nube
+      // - Pasados 90s en pausa, solo actualizar el ancla sin sumar manos jugadas fuera del reloj
       if (!prev.isRunning) {
         const nextTables = prev.manualTableOverride ? prev.currentTables : liveTables;
+        const withinPauseGrace =
+          typeof prev.pausedAtMs === "number" &&
+          prev.startedAtIso !== null &&
+          now - prev.pausedAtMs <= 90_000;
+
+        if (withinPauseGrace && sameStream && prevAnchor) {
+          const deltaHands = Math.max(0, currentAnchor.totalHands - prevAnchor.totalHands);
+          if (deltaHands > 0) {
+            const deltaBb = Number((currentAnchor.totalBbWon - prevAnchor.totalBbWon).toFixed(2));
+            const deltaEvBb = Number(
+              (currentAnchor.totalEvBbWon - prevAnchor.totalEvBbWon).toFixed(2)
+            );
+            const deltaUsd = Number((currentAnchor.netWonUsd - prevAnchor.netWonUsd).toFixed(2));
+            return {
+              ...prev,
+              currentTables: nextTables,
+              pt4Hands: prev.pt4Hands + deltaHands,
+              pt4BbWon: Number((prev.pt4BbWon + deltaBb).toFixed(2)),
+              pt4EvBbWon: Number((prev.pt4EvBbWon + deltaEvBb).toFixed(2)),
+              pt4NetWonUsd: Number((prev.pt4NetWonUsd + deltaUsd).toFixed(2)),
+              lastPt4Anchor: currentAnchor,
+            };
+          }
+        }
+
         if (
           sameStream &&
+          prevAnchor &&
           prevAnchor.totalHands === currentAnchor.totalHands &&
           prevAnchor.totalBbWon === currentAnchor.totalBbWon &&
           prev.currentTables === nextTables
@@ -481,8 +509,8 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
         };
       }
 
-      // Si aún no había ancla o cambió la fuente/jugador, anclar ahora sin sumar saltos falsos
-      if (!sameStream) {
+      // Si aún no había ancla o cambió el jugador, anclar ahora sin sumar saltos falsos
+      if (!sameStream || !prevAnchor) {
         return {
           ...nextState,
           lastPt4Anchor: currentAnchor,
@@ -522,19 +550,20 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
     setSessionNowMs(now);
 
     if (liveSession.isRunning) {
-      // Pausar: consolidar segundos de reloj y tramo actual de mesas abiertas
-      const elapsed = getElapsedSeconds(liveSession, now);
+      // Pausar: consolidar segundos de reloj y tramo actual de mesas abiertas desde prev (sin stale closure)
       setLiveSession((prev) => {
+        const elapsed = getElapsedSeconds(prev, now);
         const flushed = flushTableSegment(prev, now, false);
         return {
           ...flushed,
           isRunning: false,
           accumulatedSeconds: elapsed,
           segmentStartedAtMs: null,
+          pausedAtMs: now,
         };
       });
     } else {
-      // Iniciar / Reanudar: anclar PT4 actual, leer mesas abiertas y activar polling
+      // Iniciar / Reanudar: anclar PT4 actual (si no es reanudación inmediata), leer mesas abiertas y activar polling
       const currentAnchor = extractPt4Anchor(baselineSummary);
       const liveTables = dbSummary.activeTablesLive ?? baselineSummary.activeTablesLive ?? 0;
 
@@ -547,14 +576,23 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
           ? prev.currentTables
           : 4;
 
+        // Si reanuda dentro de los 90s tras pausar, conservar el ancla anterior para no perder manos en tránsito
+        const keepPrevAnchor =
+          Boolean(prev.lastPt4Anchor) &&
+          typeof prev.pausedAtMs === "number" &&
+          now - prev.pausedAtMs <= 90_000;
+
         return {
           ...prev,
           isRunning: true,
           startedAtIso: prev.startedAtIso || new Date(now).toISOString(),
           segmentStartedAtMs: now,
+          pausedAtMs: null,
           currentTables: resolvedTables,
           tableSegmentStartedAtMs: now,
-          lastPt4Anchor: currentAnchor ?? prev.lastPt4Anchor,
+          lastPt4Anchor: keepPrevAnchor
+            ? prev.lastPt4Anchor
+            : currentAnchor ?? prev.lastPt4Anchor,
         };
       });
 
@@ -818,7 +856,7 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
 
   function handleUpdateHistoryRecord(
     id: string,
-    patch: { avgTables?: number; bbWon?: number | null }
+    patch: { avgTables?: number; bbWon?: number | null; durationMinutes?: number }
   ) {
     const nextHistory = sessionHistory.map((r) => {
       if (r.id !== id) return r;
@@ -833,8 +871,20 @@ export default function IstAppShell({ userEmail }: IstAppShellProps) {
           : nextBbWon === null
           ? null
           : r.bb100;
+      const nextDurationSeconds =
+        typeof patch.durationMinutes === "number" &&
+        !Number.isNaN(patch.durationMinutes) &&
+        patch.durationMinutes >= 1
+          ? Math.round(patch.durationMinutes * 60)
+          : r.durationSeconds;
+      const nextHandsPerHour =
+        nextDurationSeconds >= 10 && r.hands > 0
+          ? Math.round(r.hands / (nextDurationSeconds / 3600))
+          : r.handsPerHour;
       return {
         ...r,
+        durationSeconds: nextDurationSeconds,
+        handsPerHour: nextHandsPerHour,
         avgTables: nextAvgTables,
         bbWon: nextBbWon,
         bb100: nextBb100,

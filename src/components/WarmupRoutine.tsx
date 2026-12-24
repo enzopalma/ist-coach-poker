@@ -67,7 +67,10 @@ interface WarmupRoutineProps {
   onAdjustManualBb?: (delta: number) => void;
   onSetManualBb?: (targetTotalBb: number) => void;
   onAddManualSession: (record: SavedSessionRecord) => void;
-  onUpdateSession?: (id: string, patch: { avgTables?: number; bbWon?: number | null }) => void;
+  onUpdateSession?: (
+    id: string,
+    patch: { avgTables?: number; bbWon?: number | null; durationMinutes?: number }
+  ) => void;
   onDeleteSession: (id: string) => void;
   onManualRefreshPt4?: () => void;
   isRefreshingPt4?: boolean;
@@ -123,8 +126,9 @@ export default function WarmupRoutine({
   const [manualQuality, setManualQuality] = useState<SessionQuality>("A_GAME");
   const [manualWarmupStatus, setManualWarmupStatus] = useState<WarmupStatus>("COMPLETED");
 
-  // Edición inline de una sesión del historial (ej: corregir mesas simultáneas o BB)
+  // Edición inline de una sesión del historial (duración, mesas simultáneas o BB)
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editSessionMinutes, setEditSessionMinutes] = useState<string>("");
   const [editSessionTables, setEditSessionTables] = useState<string>("");
   const [editSessionBb, setEditSessionBb] = useState<string>("");
 
@@ -369,6 +373,15 @@ export default function WarmupRoutine({
 
   const isReadingPt4TablesAuto = pt4Connected && !liveSession.manualTableOverride;
 
+  // Detectar si el sincronizador PT4 -> Nube está detenido mientras el reloj corre
+  const cloudSyncStaleMinutes = useMemo(() => {
+    if (dbSummary?.source !== "SUPABASE_CLOUD" || !dbSummary.syncedAt) return null;
+    const syncedMs = new Date(dbSummary.syncedAt).getTime();
+    if (Number.isNaN(syncedMs)) return null;
+    const diffMin = Math.floor((Date.now() - syncedMs) / 60000);
+    return diffMin >= 2 ? diffMin : null;
+  }, [dbSummary?.source, dbSummary?.syncedAt, liveMetrics.elapsedSeconds]);
+
   return (
     <div className="w-full space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -531,7 +544,22 @@ export default function WarmupRoutine({
 
                 {canSaveOrReset && (
                   <button
-                    onClick={onResetSession}
+                    onClick={() => {
+                      if (
+                        liveMetrics.elapsedSeconds < 15 &&
+                        liveMetrics.totalHands === 0
+                      ) {
+                        onResetSession();
+                        return;
+                      }
+                      if (
+                        window.confirm(
+                          "¿Seguro que querés descartar el reloj actual sin guardar la sesión?"
+                        )
+                      ) {
+                        onResetSession();
+                      }
+                    }}
                     title="Descartar y reiniciar reloj sin ir a Cool-down"
                     className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700/80 transition-colors"
                   >
@@ -540,6 +568,21 @@ export default function WarmupRoutine({
                 )}
               </div>
             </div>
+
+            {/* Aviso visible si el reloj corre hace +3 min sin recibir manos y el sync nube está viejo */}
+            {liveSession.isRunning &&
+              liveMetrics.elapsedSeconds >= 180 &&
+              liveMetrics.totalHands === 0 &&
+              cloudSyncStaleMinutes !== null &&
+              cloudSyncStaleMinutes >= 3 && (
+                <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+                  <span>
+                    ⚠️ <strong className="text-amber-300">Sin manos nuevas desde PT4 Cloud (últ. sync hace {cloudSyncStaleMinutes} min).</strong>{" "}
+                    Si ya estás jugando, abrí{" "}
+                    <code className="text-white">Sincronizar-Nube-PT4.bat</code> en tu PC para que suban en vivo.
+                  </span>
+                </div>
+              )}
 
             {/* Aviso si hay una sesión terminada pendiente de completar su Cool-down */}
             {pendingCooldown && (
@@ -1333,10 +1376,15 @@ export default function WarmupRoutine({
                                 onSubmit={(e) => {
                                   e.preventDefault();
                                   if (!onUpdateSession) return;
+                                  const m = Number(editSessionMinutes.replace(",", "."));
                                   const t = Number(editSessionTables.replace(",", "."));
                                   const bRaw = editSessionBb.trim();
                                   const b = bRaw === "" ? null : Number(bRaw.replace(",", "."));
                                   onUpdateSession(rec.id, {
+                                    durationMinutes:
+                                      !Number.isNaN(m) && m >= 1
+                                        ? Math.round(m)
+                                        : Math.max(1, Math.round(rec.durationSeconds / 60)),
                                     avgTables: !Number.isNaN(t) && t >= 0 ? t : rec.avgTables,
                                     bbWon: b === null || !Number.isNaN(b) ? b : rec.bbWon,
                                   });
@@ -1344,6 +1392,17 @@ export default function WarmupRoutine({
                                 }}
                                 className="flex flex-wrap items-center gap-2 pt-1"
                               >
+                                <label className="flex items-center gap-1 text-[10px] text-slate-400">
+                                  <span>Min:</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={900}
+                                    value={editSessionMinutes}
+                                    onChange={(e) => setEditSessionMinutes(e.target.value)}
+                                    className="w-16 bg-slate-900 border border-indigo-500/60 rounded px-1.5 py-0.5 text-[11px] font-mono text-white"
+                                  />
+                                </label>
                                 <label className="flex items-center gap-1 text-[10px] text-slate-400">
                                   <span>Mesas:</span>
                                   <input
@@ -1438,11 +1497,14 @@ export default function WarmupRoutine({
                                 type="button"
                                 onClick={() => {
                                   setEditingSessionId(rec.id);
+                                  setEditSessionMinutes(
+                                    String(Math.max(1, Math.round(rec.durationSeconds / 60)))
+                                  );
                                   setEditSessionTables(String(rec.avgTables));
                                   setEditSessionBb(rec.bbWon !== null ? String(rec.bbWon) : "");
                                 }}
                                 className="p-1 text-slate-500 hover:text-indigo-400 transition-colors"
-                                title="Editar mesas simultáneas o BB de esta sesión"
+                                title="Editar duración, mesas simultáneas o BB de esta sesión"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>

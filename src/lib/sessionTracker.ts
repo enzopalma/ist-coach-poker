@@ -71,6 +71,7 @@ export interface ActiveSessionState {
   startedAtIso: string | null;
   accumulatedSeconds: number;
   segmentStartedAtMs: number | null;
+  pausedAtMs?: number | null;
   // Tracking de mesas abiertas ponderado por tiempo (mesas * segundos)
   currentTables: number;
   tableSecondsAccumulated: number;
@@ -173,6 +174,7 @@ export function createInitialSessionState(initialTables = 0): ActiveSessionState
     startedAtIso: null,
     accumulatedSeconds: 0,
     segmentStartedAtMs: null,
+    pausedAtMs: null,
     currentTables: initialTables,
     tableSecondsAccumulated: 0,
     trackedTableSeconds: 0,
