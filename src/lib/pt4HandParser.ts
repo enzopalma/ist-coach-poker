@@ -26,6 +26,7 @@ export interface ParsedPt4HandCandidate {
   villainPosition: VillainPosition;
   villainStackBb: number;
   board: string;
+  heroHand?: string;
   villainHand?: string;
   streets: StreetSequences;
   summaryText: string;
@@ -555,6 +556,7 @@ export function parsePt4HandText(
       villainSeat.shownCards && villainSeat.playerName !== heroName
         ? villainSeat.shownCards
         : undefined;
+    const heroHand = otherSeat.shownCards || undefined;
 
     return {
       targetVillainName,
@@ -566,6 +568,7 @@ export function parsePt4HandText(
       villainPosition: villainSeat.position,
       villainStackBb: villainSeat.stackBb,
       board,
+      heroHand,
       villainHand,
       streets,
       summaryText,

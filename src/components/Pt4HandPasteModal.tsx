@@ -41,6 +41,7 @@ function candidateToNoteEntry(c: ParsedPt4HandCandidate, suffix = ""): PlayerNot
     ...(c.otherIsHero ? {} : { otherPlayerName: c.otherPlayerName }),
     ipOop: firstPostflop === "V" ? "OOP" : "IP",
     ...(c.board ? { board: c.board } : {}),
+    ...(c.heroHand ? { heroHand: c.heroHand } : {}),
     ...(c.villainHand ? { hand: c.villainHand } : {}),
     streets: c.streets,
   };

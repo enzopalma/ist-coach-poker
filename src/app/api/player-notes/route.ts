@@ -171,6 +171,9 @@ export async function PUT(req: NextRequest) {
               ...(typeof e.hand === "string" && e.hand.trim()
                 ? { hand: e.hand.trim().slice(0, 24) }
                 : {}),
+              ...(typeof e.heroHand === "string" && e.heroHand.trim()
+                ? { heroHand: e.heroHand.trim().slice(0, 24) }
+                : {}),
               ...(typeof e.board === "string" && e.board.trim()
                 ? { board: e.board.trim().slice(0, 32) }
                 : {}),

@@ -1,11 +1,19 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Position } from "@/data/pokerRanges";
 import { Pt4DatabaseSummary } from "@/data/pt4Analytics";
 import SpotStudyCards from "@/components/SpotStudyCards";
+import StudyHandsManager from "@/components/StudyHandsManager";
+import StudyHandPasteModal from "@/components/StudyHandPasteModal";
+import {
+  StudyHandRecord,
+  loadLocalStudyHands,
+  persistLocalStudyHands,
+} from "@/lib/studyHands";
 import {
   Brain,
+  ClipboardPaste,
   Flame,
   Trophy,
   RotateCcw,
@@ -15,6 +23,7 @@ import {
   XCircle,
   Sparkles,
   BookOpen,
+  Layers,
 } from "lucide-react";
 
 export interface StudyDrill {
@@ -350,10 +359,143 @@ export default function StudyRoomTrainer({
   initialSpotId,
   dbSummary,
 }: StudyRoomTrainerProps) {
-  const [studySection, setStudySection] = useState<"CARDS" | "DRILLS">("CARDS");
+  const [studySection, setStudySection] = useState<"CARDS" | "HANDS" | "DRILLS">("CARDS");
   const [filterMode, setFilterMode] = useState<"ALL" | "PT4_LEAKS" | "PREFLOP" | "POSTFLOP">(
     "ALL"
   );
+
+  // Manos de ejemplo de la Sala de Estudio (sincronizadas con Supabase + respaldo local)
+  const [studyHands, setStudyHands] = useState<StudyHandRecord[]>([]);
+  const [handsSyncState, setHandsSyncState] = useState<"CLOUD" | "LOCAL" | "SAVING">("CLOUD");
+  const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
+  const [pasteDefaultSpotId, setPasteDefaultSpotId] = useState<string | undefined>(undefined);
+  const [pendingHandDraft, setPendingHandDraft] = useState<StudyHandRecord | null>(null);
+  const [spotSubTabSignal, setSpotSubTabSignal] = useState<{
+    spotId: string;
+    tab: "CONCEPTS" | "HANDS";
+    seq: number;
+  } | null>(null);
+
+  const fetchStudyHands = useCallback(async () => {
+    const localBackup = loadLocalStudyHands();
+    if (localBackup.length > 0) {
+      setStudyHands(localBackup);
+    }
+
+    try {
+      const res = await fetch("/api/study-hands", { method: "GET", cache: "no-store" });
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.hands)) {
+        const list = data.hands as StudyHandRecord[];
+        setStudyHands(list);
+        persistLocalStudyHands(list);
+        setHandsSyncState("CLOUD");
+      } else {
+        setHandsSyncState("LOCAL");
+      }
+    } catch {
+      setHandsSyncState("LOCAL");
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchStudyHands();
+  }, [fetchStudyHands]);
+
+  const handleSaveStudyHand = useCallback(async (record: StudyHandRecord) => {
+    setStudyHands((prev) => {
+      const next = [record, ...prev.filter((h) => h.id !== record.id)].sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt)
+      );
+      persistLocalStudyHands(next);
+      return next;
+    });
+    setHandsSyncState("SAVING");
+
+    try {
+      const res = await fetch("/api/study-hands", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(record),
+      });
+      const data = await res.json();
+      if (data.ok && data.hand) {
+        const saved = data.hand as StudyHandRecord;
+        setStudyHands((prev) => {
+          const next = [saved, ...prev.filter((h) => h.id !== saved.id)].sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt)
+          );
+          persistLocalStudyHands(next);
+          return next;
+        });
+        setHandsSyncState("CLOUD");
+      } else {
+        setHandsSyncState("LOCAL");
+      }
+    } catch {
+      setHandsSyncState("LOCAL");
+    }
+  }, []);
+
+  const handleDeleteStudyHand = useCallback(async (id: string) => {
+    setStudyHands((prev) => {
+      const next = prev.filter((h) => h.id !== id);
+      persistLocalStudyHands(next);
+      return next;
+    });
+    setHandsSyncState("SAVING");
+
+    try {
+      const res = await fetch(`/api/study-hands?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      setHandsSyncState(data.ok ? "CLOUD" : "LOCAL");
+    } catch {
+      setHandsSyncState("LOCAL");
+    }
+  }, []);
+
+  const handleOpenPasteForSpot = useCallback((spotId: string) => {
+    setPasteDefaultSpotId(spotId);
+    setIsPasteModalOpen(true);
+  }, []);
+
+  const handleSaveFromPasteModal = useCallback(
+    (hand: StudyHandRecord) => {
+      void handleSaveStudyHand(hand);
+      if (pasteDefaultSpotId && studySection === "CARDS") {
+        setSpotSubTabSignal((prev) => ({
+          spotId: hand.studySpotId,
+          tab: "HANDS",
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+      } else if (studySection === "DRILLS") {
+        setStudySection("HANDS");
+      }
+    },
+    [handleSaveStudyHand, pasteDefaultSpotId, studySection]
+  );
+
+  const handleLoadDraftFromPasteModal = useCallback(
+    (hand: StudyHandRecord) => {
+      setPendingHandDraft(hand);
+      if (pasteDefaultSpotId && studySection === "CARDS") {
+        setSpotSubTabSignal((prev) => ({
+          spotId: hand.studySpotId,
+          tab: "HANDS",
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+      } else {
+        setStudySection("HANDS");
+      }
+    },
+    [pasteDefaultSpotId, studySection]
+  );
+
+  const handleConsumePendingDraft = useCallback(() => {
+    setPendingHandDraft(null);
+  }, []);
 
   useEffect(() => {
     if (initialSpotId) {
@@ -415,47 +557,103 @@ export default function StudyRoomTrainer({
   return (
     <div className="space-y-6">
       {/* Selector de sección dentro de la Sala de Estudio */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900/90 border border-slate-800 rounded-xl p-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900/90 border border-slate-800 rounded-xl p-4">
         <div>
           <h1 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
             <Brain className="w-5 h-5 text-emerald-400" />
             Sala de Estudio
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Asienta conceptos estudiados en tarjetas por spot o practica decisiones en el simulador GTO.
+            Asienta conceptos por spot, carga manos de ejemplo con visor gráfico o practica en el entrenador GTO.
           </p>
         </div>
 
-        <div className="inline-flex items-center rounded-xl bg-slate-950 border border-slate-800 p-1 self-start sm:self-center">
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-center">
           <button
             type="button"
-            onClick={() => setStudySection("CARDS")}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all ${
-              studySection === "CARDS"
-                ? "bg-emerald-600 text-white shadow"
-                : "text-slate-400 hover:text-white"
-            }`}
+            onClick={() => {
+              setPasteDefaultSpotId(undefined);
+              setIsPasteModalOpen(true);
+            }}
+            className="px-3 py-2 rounded-xl bg-[#d4943a] hover:bg-[#e0a24a] text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors shadow-sm"
+            title="Pegar texto de mano desde PT4 para guardarla como ejemplo"
           >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Tarjetas por Spot</span>
+            <ClipboardPaste className="w-3.5 h-3.5" />
+            <span>Pegar mano PT4</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setStudySection("DRILLS")}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all ${
-              studySection === "DRILLS"
-                ? "bg-slate-700 text-white shadow"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-rose-400" />
-            <span>Entrenador GTO</span>
-          </button>
+
+          <div className="inline-flex flex-wrap items-center rounded-xl bg-slate-950 border border-slate-800 p-1">
+            <button
+              type="button"
+              onClick={() => setStudySection("CARDS")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                studySection === "CARDS"
+                  ? "bg-emerald-600 text-white shadow"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Tarjetas por Spot</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudySection("HANDS")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                studySection === "HANDS"
+                  ? "bg-[#d4943a]/25 text-[#ecc488] border border-[#d4943a]/40 shadow"
+                  : "text-slate-400 hover:text-white border border-transparent"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 text-[#d4943a]" />
+              <span>Manos de Ejemplo</span>
+              {studyHands.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#d4943a]/20 text-[#ecc488] text-[10px] font-mono">
+                  {studyHands.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudySection("DRILLS")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                studySection === "DRILLS"
+                  ? "bg-slate-700 text-white shadow"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-rose-400" />
+              <span>Entrenador GTO</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {studySection === "CARDS" ? (
-        <SpotStudyCards initialSpotId={initialSpotId} dbSummary={dbSummary} />
+        <SpotStudyCards
+          initialSpotId={initialSpotId}
+          dbSummary={dbSummary}
+          studyHands={studyHands}
+          handsSyncState={handsSyncState}
+          onSaveStudyHand={handleSaveStudyHand}
+          onDeleteStudyHand={handleDeleteStudyHand}
+          onOpenPasteHandForSpot={handleOpenPasteForSpot}
+          pendingHandDraft={pendingHandDraft}
+          onConsumePendingHandDraft={handleConsumePendingDraft}
+          spotSubTabSignal={spotSubTabSignal}
+        />
+      ) : studySection === "HANDS" ? (
+        <StudyHandsManager
+          hands={studyHands}
+          syncState={handsSyncState}
+          onSaveHand={handleSaveStudyHand}
+          onDeleteHand={handleDeleteStudyHand}
+          onOpenPasteModal={() => {
+            setPasteDefaultSpotId(undefined);
+            setIsPasteModalOpen(true);
+          }}
+          pendingDraft={pendingHandDraft}
+          onConsumePendingDraft={handleConsumePendingDraft}
+        />
       ) : (
         <>
           {/* Top Bar: Session Score & Mode Selector */}
@@ -801,6 +999,15 @@ export default function StudyRoomTrainer({
       </div>
         </>
       )}
+
+      {/* Modal rápido para pegar texto de mano desde PT4 en la Sala de Estudio */}
+      <StudyHandPasteModal
+        isOpen={isPasteModalOpen}
+        onClose={() => setIsPasteModalOpen(false)}
+        defaultStudySpotId={pasteDefaultSpotId}
+        onSaveStudyHand={handleSaveFromPasteModal}
+        onLoadIntoComposer={handleLoadDraftFromPasteModal}
+      />
     </div>
   );
 }

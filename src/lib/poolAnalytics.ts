@@ -69,6 +69,7 @@ export interface PlayerNoteEntry {
   otherPlayerName?: string;
   ipOop?: "IP" | "OOP";
   hand?: string;
+  heroHand?: string;
   board?: string;
   streets?: StreetSequences;
   preflop?: string;

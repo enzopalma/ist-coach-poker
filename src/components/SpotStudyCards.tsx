@@ -7,8 +7,11 @@ import {
   StudySpotMeta,
   mapPt4SpotToStudySpotId,
 } from "@/data/pt4Analytics";
+import { StudyHandRecord, normalizeStudySpotId } from "@/lib/studyHands";
+import StudyHandsManager from "@/components/StudyHandsManager";
 import {
   BookOpen,
+  ClipboardPaste,
   Plus,
   Pin,
   Edit3,
@@ -116,14 +119,31 @@ const CATEGORY_BADGE: Record<string, string> = {
 interface SpotStudyCardsProps {
   initialSpotId?: string | null;
   dbSummary?: Pt4DatabaseSummary;
+  studyHands?: StudyHandRecord[];
+  handsSyncState?: "CLOUD" | "LOCAL" | "SAVING";
+  onSaveStudyHand?: (hand: StudyHandRecord) => void;
+  onDeleteStudyHand?: (id: string) => void;
+  onOpenPasteHandForSpot?: (spotId: string) => void;
+  pendingHandDraft?: StudyHandRecord | null;
+  onConsumePendingHandDraft?: () => void;
+  spotSubTabSignal?: { spotId: string; tab: "CONCEPTS" | "HANDS"; seq: number } | null;
 }
 
 export default function SpotStudyCards({
   initialSpotId,
   dbSummary,
+  studyHands = [],
+  handsSyncState = "CLOUD",
+  onSaveStudyHand,
+  onDeleteStudyHand,
+  onOpenPasteHandForSpot,
+  pendingHandDraft,
+  onConsumePendingHandDraft,
+  spotSubTabSignal,
 }: SpotStudyCardsProps) {
   const [cards, setCards] = useState<StudyConceptCard[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const [spotSubTab, setSpotSubTab] = useState<"CONCEPTS" | "HANDS">("CONCEPTS");
 
   const normalizedInitialSpotId = initialSpotId
     ? mapPt4SpotToStudySpotId(initialSpotId)
@@ -162,6 +182,16 @@ export default function SpotStudyCards({
       setSelectedSpotId(mapped);
     }
   }, [initialSpotId]);
+
+  // Sincronizar sub-pestaña cuando se guarda o edita una mano para un spot concreto
+  useEffect(() => {
+    if (!spotSubTabSignal) return;
+    const mapped = mapPt4SpotToStudySpotId(spotSubTabSignal.spotId);
+    if (STUDY_SPOTS_CATALOG.some((s) => s.id === mapped)) {
+      setSelectedSpotId(mapped);
+    }
+    setSpotSubTab(spotSubTabSignal.tab);
+  }, [spotSubTabSignal]);
 
   // Cargar tarjetas desde localStorage (migrando sub-spots de Roll al general)
   useEffect(() => {
@@ -233,6 +263,15 @@ export default function SpotStudyCards({
     return counts;
   }, [cards]);
 
+  const handCountsBySpot = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const h of studyHands) {
+      const k = normalizeStudySpotId(h.studySpotId);
+      counts[k] = (counts[k] || 0) + 1;
+    }
+    return counts;
+  }, [studyHands]);
+
   const activeSpot =
     STUDY_SPOTS_CATALOG.find((s) => s.id === selectedSpotId) ||
     STUDY_SPOTS_CATALOG[0];
@@ -263,6 +302,7 @@ export default function SpotStudyCards({
   }, [cards, activeSpot.id, topicFilter, statusFilter, searchQuery]);
 
   const spotCardsTotal = countsBySpot[activeSpot.id] || 0;
+  const spotHandsTotal = handCountsBySpot[activeSpot.id] || 0;
   const spotDominatedCount = cards.filter(
     (c) => c.spotId === activeSpot.id && c.status === "DOMINADO"
   ).length;
@@ -432,8 +472,9 @@ export default function SpotStudyCards({
               Mis Spots de Estudio
             </h2>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              {cards.length} tarjeta{cards.length === 1 ? "" : "s"} guardada
-              {cards.length === 1 ? "" : "s"} en {STUDY_SPOTS_CATALOG.length} spots
+              {cards.length} tarjeta{cards.length === 1 ? "" : "s"} ·{" "}
+              {studyHands.length} mano{studyHands.length === 1 ? "" : "s"} en{" "}
+              {STUDY_SPOTS_CATALOG.length} spots
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -478,6 +519,7 @@ export default function SpotStudyCards({
                 {group.spots.map((spot) => {
                   const isActive = spot.id === activeSpot.id;
                   const count = countsBySpot[spot.id] || 0;
+                  const handCount = handCountsBySpot[spot.id] || 0;
                   const live = liveSpotMap.get(spot.id);
                   const hasLeak =
                     live &&
@@ -537,15 +579,26 @@ export default function SpotStudyCards({
                         )}
                       </div>
 
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold shrink-0 border ${
-                          count > 0
-                            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                            : "bg-slate-900 text-slate-500 border-slate-800"
-                        }`}
-                      >
-                        {count}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {handCount > 0 && (
+                          <span
+                            className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold border bg-[#d4943a]/15 text-[#ecc488] border-[#d4943a]/35"
+                            title={`${handCount} mano${handCount === 1 ? "" : "s"} de ejemplo`}
+                          >
+                            {handCount}m
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${
+                            count > 0
+                              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                              : "bg-slate-900 text-slate-500 border-slate-800"
+                          }`}
+                          title={`${count} tarjeta${count === 1 ? "" : "s"} de concepto`}
+                        >
+                          {count}
+                        </span>
+                      </div>
                     </button>
                   );
                 })}
@@ -575,6 +628,10 @@ export default function SpotStudyCards({
                   <span className="text-emerald-400 font-medium">
                     {spotDominatedCount} dominado
                     {spotDominatedCount === 1 ? "" : "s"}
+                  </span>{" "}
+                  ·{" "}
+                  <span className="text-[#ecc488] font-medium">
+                    {spotHandsTotal} mano{spotHandsTotal === 1 ? "" : "s"}
                   </span>
                 </span>
               </div>
@@ -586,12 +643,63 @@ export default function SpotStudyCards({
               </p>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+              {onOpenPasteHandForSpot && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPasteHandForSpot(activeSpot.id)}
+                  className="px-3 py-2.5 rounded-xl bg-[#d4943a] hover:bg-[#e0a24a] text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-all"
+                  title={`Pegar mano de ejemplo desde PT4 en ${activeSpot.name}`}
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>Pegar mano PT4</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSpotSubTab("CONCEPTS");
+                  openNewCardForm();
+                }}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-2 transition-all"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nueva Tarjeta</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Sub-pestañas dentro del spot: Conceptos vs Manos de Ejemplo */}
+          <div className="flex items-center gap-1.5 pt-2 border-t border-slate-800/80">
             <button
-              onClick={openNewCardForm}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-2 transition-all shrink-0 self-start"
+              type="button"
+              onClick={() => setSpotSubTab("CONCEPTS")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors border ${
+                spotSubTab === "CONCEPTS"
+                  ? "bg-emerald-600/20 text-emerald-300 border-emerald-500/40"
+                  : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+              }`}
             >
-              <Plus className="w-4 h-4" />
-              <span>Nueva Tarjeta</span>
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Tarjetas de Conceptos</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-slate-900/90 text-[10px] font-mono">
+                {spotCardsTotal}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSpotSubTab("HANDS")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors border ${
+                spotSubTab === "HANDS"
+                  ? "bg-[#d4943a]/20 text-[#ecc488] border-[#d4943a]/45"
+                  : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#d4943a]" />
+              <span>Manos de Ejemplo</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-slate-900/90 text-[10px] font-mono">
+                {spotHandsTotal}
+              </span>
             </button>
           </div>
 
@@ -670,6 +778,22 @@ export default function SpotStudyCards({
           )}
         </div>
 
+        {/* Contenido de la sub-pestaña activa del spot */}
+        {spotSubTab === "HANDS" && onSaveStudyHand && onDeleteStudyHand ? (
+          <StudyHandsManager
+            key={activeSpot.id}
+            hands={studyHands}
+            fixedStudySpotId={activeSpot.id}
+            fixedStudySpotName={activeSpot.name}
+            syncState={handsSyncState}
+            onSaveHand={onSaveStudyHand}
+            onDeleteHand={onDeleteStudyHand}
+            onOpenPasteModal={() => onOpenPasteHandForSpot?.(activeSpot.id)}
+            pendingDraft={pendingHandDraft}
+            onConsumePendingDraft={onConsumePendingHandDraft}
+          />
+        ) : (
+          <>
         {/* Formulario Inline para Crear / Editar Tarjeta de Concepto */}
         {isFormOpen && (
           <form
@@ -995,6 +1119,8 @@ export default function SpotStudyCards({
               );
             })}
           </div>
+        )}
+          </>
         )}
       </section>
     </div>

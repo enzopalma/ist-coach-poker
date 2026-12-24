@@ -171,6 +171,7 @@ export function formatTickerEntryForCopy(entry: PlayerNoteEntry): string {
       parts.push(`${entry.position}${entry.ipOop ? ` ${entry.ipOop}` : ""}`);
     }
   }
+  if (entry.heroHand) parts.push(`Hero: ${entry.heroHand}`);
   if (entry.board) parts.push(`Board: ${entry.board}`);
   if (entry.hand) parts.push(`Mano: ${entry.hand}`);
 
