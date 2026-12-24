@@ -164,6 +164,9 @@ export async function PUT(req: NextRequest) {
                 : {}),
               ...(e.position ? { position: e.position } : {}),
               ...(e.heroPosition ? { heroPosition: e.heroPosition } : {}),
+              ...(typeof e.otherPlayerName === "string" && e.otherPlayerName.trim()
+                ? { otherPlayerName: e.otherPlayerName.trim().slice(0, 64) }
+                : {}),
               ...(e.ipOop ? { ipOop: e.ipOop } : {}),
               ...(typeof e.hand === "string" && e.hand.trim()
                 ? { hand: e.hand.trim().slice(0, 24) }

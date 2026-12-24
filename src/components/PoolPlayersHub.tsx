@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Check,
+  ClipboardPaste,
   Cloud,
   Copy,
   Database,
@@ -32,6 +33,7 @@ import HandTickerComposer, {
   formatTickerEntryForCopy,
   renderCardsFourColor,
 } from "@/components/HandTickerComposer";
+import Pt4HandPasteModal from "@/components/Pt4HandPasteModal";
 
 interface PoolPlayersHubProps {
   dataMode: "AUTO" | "LOCAL" | "CLOUD";
@@ -100,6 +102,10 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
   const [selectedPlayerName, setSelectedPlayerName] = useState<string | null>(null);
   const [summaryDraft, setSummaryDraft] = useState<string>("");
   const [copiedFeedback, setCopiedFeedback] = useState<string | null>(null);
+  const [isPasteModalOpen, setIsPasteModalOpen] = useState<boolean>(false);
+  const [pastePreferredVillain, setPastePreferredVillain] = useState<string | undefined>(
+    undefined
+  );
 
   const fetchPool = useCallback(async () => {
     setIsLoadingPool(true);
@@ -433,6 +439,36 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
     });
   }
 
+  function handleQuickSaveFromPt4Paste(
+    items: Array<{ playerName: string; entry: PlayerNoteEntry }>
+  ) {
+    if (items.length === 0) return;
+
+    for (const item of items) {
+      const key = normalizePlayerKey(item.playerName);
+      const existing = notesByKey[key];
+      const nextRecord: PlayerNoteRecord = existing
+        ? {
+            ...existing,
+            entries: [item.entry, ...existing.entries],
+            updatedAt: new Date().toISOString(),
+          }
+        : {
+            playerName: item.playerName,
+            playerNameKey: key,
+            colorTag: "NONE",
+            summary: "",
+            entries: [item.entry],
+            updatedAt: new Date().toISOString(),
+          };
+      void savePlayerNoteRecord(nextRecord);
+    }
+
+    // Abrir automáticamente la ficha del jugador principal para ver la mano asentada en el ticker
+    setSelectedPlayerName(items[0].playerName);
+    setActiveTab("PLAYERS");
+  }
+
   function handleDeleteEntry(entryId: string) {
     if (!selectedNote) return;
     void savePlayerNoteRecord({
@@ -492,6 +528,23 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPastePreferredVillain(
+                activeTab === "PLAYERS" && selectedPlayerName
+                  ? selectedPlayerName
+                  : undefined
+              );
+              setIsPasteModalOpen(true);
+            }}
+            className="px-3 py-1.5 rounded-xl bg-[#d4943a] hover:bg-[#e0a24a] text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors shadow-sm"
+            title="Pegar texto de mano desde PT4 para asentarla automáticamente"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+            <span>Pegar mano PT4</span>
+          </button>
+
           <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
             <button
               type="button"
@@ -1204,12 +1257,24 @@ export default function PoolPlayersHub({ dataMode, onOpenDbModal }: PoolPlayersH
                   entries={selectedNote.entries}
                   onSaveEntry={handleSaveHandEntry}
                   onDeleteEntry={handleDeleteEntry}
+                  onOpenPastePt4={() => {
+                    setPastePreferredVillain(selectedPlayer.playerName);
+                    setIsPasteModalOpen(true);
+                  }}
                 />
               </>
             )}
           </div>
         </div>
       )}
+
+      {/* Modal rápido para pegar texto de mano desde PT4 */}
+      <Pt4HandPasteModal
+        isOpen={isPasteModalOpen}
+        onClose={() => setIsPasteModalOpen(false)}
+        preferredVillainName={pastePreferredVillain}
+        onQuickSave={handleQuickSaveFromPt4Paste}
+      />
     </div>
   );
 }

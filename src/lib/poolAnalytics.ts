@@ -66,6 +66,7 @@ export interface PlayerNoteEntry {
   villainStackBb?: number;
   position?: VillainPosition;
   heroPosition?: VillainPosition;
+  otherPlayerName?: string;
   ipOop?: "IP" | "OOP";
   hand?: string;
   board?: string;
